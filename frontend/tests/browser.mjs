@@ -14,7 +14,7 @@ import { setTimeout as wait } from "node:timers/promises";
 const tls = process.argv.includes("--tls");
 const origin = (tls ? "https" : "http") + "://localhost:8015";
 const media = process.argv.includes("--media");
-const output = resolve("../artifacts/phase4");
+const output = resolve("../artifacts/phase9");
 const backend = resolve("../backend");
 const python = resolve(process.platform === "win32" ? "../.venv/Scripts/python.exe" : "../.venv/bin/python");
 const dist = resolve("out");
@@ -67,7 +67,7 @@ async function capture(page, name) {
 async function newPage(allowMedia = false) {
   if (media && !allowMedia) {
     permissionBrowser ??= await chromium.launch({channel: process.env.BROWSER_CHANNEL || "chrome",
-      headless: true, args: [...flags, "--use-fake-device-for-media-stream"]});
+      headless: true, args: [...flags, "--use-fake-device-for-media-stream=device-count=3"]});
   }
   const context = await (media && !allowMedia ? permissionBrowser : browser).newContext({
     viewport: {width: 1892, height: 987}, timezoneId: "Asia/Kolkata",
@@ -80,6 +80,145 @@ async function newPage(allowMedia = false) {
     if (!request.url().startsWith(origin)) errors.push("Unexpected network destination");
   });
   return page;
+}
+
+async function polish() {
+  await host.setViewportSize({width: 1500, height: 900});
+  await host.goto(origin);
+  await guest.goto(origin);
+  await see(host.getByText("Sprint planning"));
+  for (const name of ["Recordings","Download","Upgrade","Notifications","Pricing","Discover products","Settings","Contacts","More","Chat"]) {
+    await click(host, name);
+    await click(host, "Got it");
+  }
+  await click(host, "My Notes");
+  await click(host, "New note");
+  await host.getByLabel("Note title").fill("Agenda");
+  await host.getByLabel("Note text").fill("Confirm the next milestone.");
+  await click(host, "Save note");
+  await host.reload();
+  await click(host, "My Notes");
+  await see(dialog(host).getByText("Agenda"));
+  await dialog(host).getByText("Agenda").click();
+  await host.getByLabel("Note text").fill("Review the new timeline.");
+  await click(host, "Save note");
+  await capture(host, "notes");
+  await click(guest, "My Notes");
+  assert.equal(await guest.getByText("Agenda").count(), 0);
+  await click(guest, "Close");
+  await dialog(host).getByText("Review the new timeline.").click();
+  await click(host, "Delete");
+  await click(host, "Confirm delete");
+  await host.reload();
+  await click(host, "My Notes");
+  assert.equal(await host.getByText("Agenda").count(), 0);
+  await click(host, "Close");
+
+  await click(host, "Profile");
+  await host.getByLabel("Display name").fill("Taylor Kim");
+  await click(host, "Save profile");
+  await see(button(host, "Profile").filter({hasText:"TK"}));
+  await host.reload();
+  await click(host, "Join");
+  assert.equal(await host.getByLabel("Display name").inputValue(), "Taylor Kim");
+  await click(host, "Cancel");
+  await click(host, "New meeting");
+  await click(host,"Continue without microphone and camera");
+  await see(host.locator(".tile").filter({hasText:"Taylor Kim"}));
+  await host.getByRole("link", {name:"Home", exact:true}).click();
+  await click(host,"Admin Center");
+  await see(host.getByRole("heading", {name:"Admin Center"}));
+  await see(host.locator("#active .meeting-row"));
+  assert.equal(await host.getByText("Sprint planning").count(),0);
+  await capture(host, "admin");
+  await host.locator("#active .meeting-row").first().click();
+  await click(host,"End meeting");
+  await click(host,"End Meeting for All");
+  await host.locator("#active").waitFor({state:"detached"});
+  await click(guest,"Admin Center");
+  await see(guest.getByText("No recent meetings"));
+  assert.equal(await guest.locator(".meeting-row").count(),0);
+  await host.getByRole("link", {name:"Back to Home", exact:true}).click();
+  await click(host,"Summaries");
+  await see(dialog(host).locator("article").filter({hasText:"2 attendees · 3 visits"}));
+  await capture(host,"summaries");
+  await click(host,"Close");
+  for (const [query, title] of [["checkout prototype","Design review"], ["Retrospective","Team retrospective"]]) {
+    const search = host.getByRole("searchbox");
+    await search.fill(query);
+    await search.press("Enter");
+    await see(host.getByText(/Results for/));
+    await see(host.getByText(title));
+    assert.equal(await host.getByText("Sprint planning").count(),0);
+    await host.getByRole("link", {name:"Clear",exact:true}).click();
+    await see(host.getByText("Sprint planning"));
+  }
+  await host.setViewportSize({width:390,height:844});
+  await click(host, "Profile");
+  await click(dialog(host), "Admin Center");
+  await see(host.getByRole("heading", {name:"Admin Center"}));
+  await see(host.locator(".admin-counts"));
+  await capture(host,"mobile-admin");
+  assert.deepEqual(errors,[]);
+  console.log("Dashboard controls, notes CRUD, search, profile, admin isolation and factual summaries OK");
+}
+
+async function verifyAccounts() {
+  const username = "workplace_demo";
+  const password = randomBytes(24).toString("hex");
+  async function account(page, action) {
+    await click(page, "Profile");
+    if (action !== "Sign out") {
+      await click(dialog(page), action);
+      await dialog(page).getByLabel("Username").fill(username);
+      await dialog(page).getByLabel("Password").fill(password);
+    }
+    const complete = page.waitForEvent("load");
+    await click(dialog(page), action === "Sign up" ? "Create account" : action);
+    await complete;
+    await see(button(page, "Profile"));
+  }
+  await host.setViewportSize({width:1500,height:900});
+  await host.goto(origin);
+  await guest.goto(origin);
+  for (const page of [host, guest]) {
+    await page.context().grantPermissions(["camera", "microphone"], {origin});
+  }
+  await account(host, "Sign up");
+  await click(host, "Admin Center");
+  await see(host.getByText("No recent meetings"));
+  await click(host, "Schedule meeting");
+  await host.getByLabel("Meeting topic").fill("Account planning");
+  await click(host, "Save");
+  await see(dialog(host).getByText("Account planning", {exact:true}));
+  await click(host, "Close");
+  await account(host, "Sign out");
+  await see(host.getByText("Design walkthrough", {exact:true}));
+  assert.equal(await host.getByText("Account planning").count(), 0);
+  await account(guest, "Sign in");
+  await guest.locator(".meeting-row").filter({hasText:"Account planning"}).click();
+  await click(guest,"Start");
+  await click(guest,"Use microphone and camera");
+  await see(guest.locator(".tile").filter({hasText:username}));
+  const id = new URL(guest.url()).searchParams.get("id");
+  await host.goto(origin + "/join/?meeting=" + id);
+  assert.equal(await host.getByLabel("Display name").inputValue(), "Taylor Kim");
+  await click(dialog(host), "Join");
+  await click(host,"Use microphone and camera");
+  await see(guest.locator('.tile[data-status="Connected"]').filter({hasText:"Taylor Kim"}));
+  for (const page of [host,guest]) {
+    await page.waitForFunction(() => document.querySelector('.tile[data-self="false"] video')?.videoWidth > 0);
+  }
+  assert.equal(await button(host,"End").count(),0);
+  await click(guest, "End");
+  await click(guest, "End Meeting for All");
+  await see(host.getByText("Meeting ended.", {exact:true}));
+  await see(guest.getByText("Upcoming meetings"));
+  await account(guest, "Sign out");
+  await see(guest.getByText("Sprint planning"));
+  assert.equal(await guest.getByText("Account planning").count(),0);
+  assert.deepEqual(errors,[]);
+  console.log("Signup, guest restoration, second-browser login, guest join, signed-in signaling and host authority OK");
 }
 
 async function workflows() {
@@ -143,6 +282,22 @@ async function workflows() {
   await capture(host, "participants");
   await click(host.getByRole("main"), "Chat");
   await capture(host, "chat");
+  const message = host.getByLabel("Message", {exact:true});
+  await message.fill("Checking chat without devices");
+  await message.press("Enter");
+  await click(guest.getByRole("main"), "Chat");
+  await see(guest.getByText("Checking chat without devices", {exact:true}));
+  await click(guest, "Close Chat");
+  console.log("Signaling and chat with both devices off OK");
+  for (const page of [host, guest]) {
+    await page.context().grantPermissions(["camera", "microphone", "clipboard-read", "clipboard-write"], {origin});
+    await click(page, "Video");
+    await page.waitForFunction(() => document.querySelector('.tile[data-self="true"] video')?.videoWidth > 0);
+  }
+  for (const page of [host, guest]) {
+    await page.waitForFunction(() => document.querySelector('.tile[data-self="false"] video')?.videoWidth > 0);
+  }
+  console.log("Remote camera after granting permission mid-call OK");
   await click(host, "Host tools");
   await capture(host, "host-tools");
   await click(guest, "Leave");
@@ -271,14 +426,18 @@ try {
   }
   browser = await chromium.launch({
     channel: process.env.BROWSER_CHANNEL || "chrome", headless: true,
-    args: media ? [...flags, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] : flags,
+    args: [...flags, "--use-fake-device-for-media-stream=device-count=3", ...(media ? ["--use-fake-ui-for-media-stream"] : [])],
   });
   if (media) {
     host = await newPage(true);
     guest = await newPage(true);
     await verifyMedia({host, guest, newPage, origin, click, see, button, dialog, capture});
     assert.deepEqual(errors, []);
-  } else await workflows();
+  } else {
+    await workflows();
+    await polish();
+    await verifyAccounts();
+  }
 } catch (error) {
   if (host) await capture(host,"failure-host");
   if (guest) await capture(guest,"failure-guest");

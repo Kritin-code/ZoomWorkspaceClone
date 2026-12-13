@@ -46,7 +46,7 @@ Finish within two minutes or renew the visit with the heartbeat endpoint. Invita
 .\.venv\Scripts\python.exe backend\manage.py test -v 2
 ```
 
-The ASGI tests use real session cookies and Django's ASGI application with an in-process socket transport. They cover origin, membership, identity, invalid data, peer targeting, chat, moderation, revocation, replacement and end notifications. For actual network traffic run the [Playwright suites](../frontend/README.md#verification-and-static-export).
+The ASGI tests use real session cookies and Django's ASGI application with an in-process socket transport. They cover origin, membership, identity, invalid data, peer targeting, chat, reaction validation and throttling, raised hands, moderation, revocation, replacement and end notifications. For actual network traffic run the [Playwright suites](../frontend/README.md#verification-and-static-export).
 
 Django creates an isolated SQLite test database, applies migrations and discards it afterward. The API tests simulate different cookie jars. The CSRF test explicitly enables enforcement. For schema changes, generate migrations using `manage.py makemigrations meetings` and review them before applying.
 
@@ -54,6 +54,7 @@ Django creates an isolated SQLite test database, applies migrations and discards
 
 | File | What it does |
 | --- | --- |
+| `meetings/accounts.py` | Validates credentials, uses Django auth, keeps the guest UUID separate and prevents identity changes during active attendance. |
 | `meetings/consumers.py` | Checks the session and active visit before accepting a socket, routes offers and candidates to one peer, and sends chat and authorized controls to the room. |
 | `meetings/tests/test_sockets.py` | Sends ASGI events using independent cookies and verifies what each connection receives. |
 | `manage.py` and `config/asgi.py` | Start management commands and expose Django to an ASGI web server. |
@@ -70,7 +71,7 @@ Django creates an isolated SQLite test database, applies migrations and discards
 
 **Why two tables?** A meeting has one timeline. Each attendee may leave and come back several times. Separate visits preserve each interval and the dashboard can still show the meeting once.
 
-**Why can two people have the same name?** Each browser has its own server-side session. The server compares a private visitor UUID to the owner when someone tries to start, cancel, edit or end. The displayed name never decides permissions. Sharing a browser profile shares authority. Clearing cookies or losing the session means losing access to private history and hosting rights. No recovery flow exists.
+**Why can two people have the same name?** Each browser has its own server-side session. The server compares a private visitor UUID to the owner when someone tries to start, cancel, edit or end. The displayed name never decides permissions. Sharing a browser profile shares authority. Guest ownership depends on retaining the session. The optional Django account has a separate stable visitor UUID. Signing out restores the guest UUID in this browser. Signing into the same account elsewhere restores account meeting access. Password recovery is unavailable.
 
 **What happens if two actions arrive at once?** A short SQLite transaction takes the write reservation before checking the meeting state. A competing command waits, then sees the committed state. If Start succeeds first, Cancel sees an active meeting and returns 409. A unique index also prevents two open visits for one visitor in a room.
 

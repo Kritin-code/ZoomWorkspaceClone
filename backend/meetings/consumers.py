@@ -2,11 +2,14 @@
 import asyncio
 import json
 from time import monotonic
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
 from django.conf import settings
+from django.contrib.auth import get_user
+from django.core.cache import cache
 from django.contrib.sessions.backends.db import SessionStore
 from django.utils import timezone
 
@@ -24,8 +27,11 @@ def current_visits(public_id):
 @database_sync_to_async
 def authorize(key, public_id, visit_id=None):
     # Read the live session, including expiration or revocation since the handshake.
-    visitor = SessionStore(session_key=key).get("visitor") if key else None
+    session = SessionStore(session_key=key)
+    visitor = session.get("visitor") if key else None
     if not visitor:
+        return None
+    if "guest_visitor" in session and not get_user(SimpleNamespace(session=session)).is_authenticated:
         return None
     visits = current_visits(public_id).filter(visitor_uuid=visitor)
     if visit_id:
@@ -44,9 +50,14 @@ def parse_frame(text):
         value = data["text"]
         if isinstance(value, str) and value.strip() and len(value.encode("utf-16-le")) <= 2000:
             return {"type": kind, "text": value.strip()}
+    elif kind == "reaction" and data.keys() == {"type", "emoji"}:
+        if data["emoji"] in ("👍", "👏", "❤️", "😂", "😮", "🎉"):
+            return data
+    elif kind == "hand" and data.keys() == {"type", "raised"} and isinstance(data["raised"], bool):
+        return data
     elif kind == "media" and data.keys() == {"type", "audio", "video", "sharing"}:
         flags = (data["audio"], data["video"], data["sharing"])
-        if all(isinstance(flag, bool) for flag in flags) and (not data["sharing"] or data["video"]):
+        if all(isinstance(flag, bool) for flag in flags):
             return data
     elif kind == "mute_all" and len(data) == 1:
         return data
@@ -91,6 +102,7 @@ class MeetingConsumer(AsyncWebsocketConsumer):
         self.slot = (self.public_id, self.visit_id)
         self.connection = uuid4().hex
         self.group = f"room.{self.public_id}"
+        self.raised = False
         self.media = {"audio": False, "video": False, "sharing": False}
         self.window = monotonic()
         self.messages = 0
@@ -156,6 +168,7 @@ class MeetingConsumer(AsyncWebsocketConsumer):
             people.append({
                 "id": str(v.pk), "display_name": v.display_name, "joined_at": v.joined_at.isoformat(),
                 "is_self": v.pk == me.pk, "is_host": v.visitor_uuid == me.meeting.owner_uuid,
+                "raised": bool(peer and peer.raised),
                 "connection": peer.connection if peer else None,
                 **(peer.media if peer else {"audio": False, "video": False, "sharing": False}),
             })
@@ -188,6 +201,16 @@ class MeetingConsumer(AsyncWebsocketConsumer):
         kind = data["type"]
         if kind == "chat":
             await self.broadcast(**data, sender=self.visit_id, name=me.display_name, at=timezone.now().isoformat())
+        elif kind == "reaction":
+            # One reaction per visit per second, including across reconnects.
+            if not await cache.aadd(f"reaction.{self.visit_id}", True, timeout=1):
+                await self.emit(type="error", code="reaction_limit")
+                return
+            await self.broadcast(**data, sender=self.visit_id, connection=self.connection)
+        elif kind == "hand":
+            if self.raised != data["raised"]:
+                self.raised = data["raised"]
+                await self.broadcast(**data, sender=self.visit_id, connection=self.connection)
         elif kind == "media":
             self.media = {k: data[k] for k in ("audio", "video", "sharing")}
             await self.broadcast(**data, sender=self.visit_id, connection=self.connection)

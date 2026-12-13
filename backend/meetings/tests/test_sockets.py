@@ -206,3 +206,34 @@ class SocketTests(TransactionTestCase):
         )
         async with self.socket(self.guest, accept=False):
             pass
+
+    async def test_reaction_identity_limit_and_validation(self):
+        async with self.pair() as (host, guest):
+            for body in ({"emoji": "👍", "sender": self.host_id}, {"emoji": "fake"}, {"emoji": []}):
+                await guest.send(type="reaction", **body)
+                self.assertEqual((await guest.read("error"))["code"], "invalid_message")
+            await guest.send(type="reaction", emoji="👏")
+            data = await host.read("reaction")
+            self.assertEqual(data, await guest.read("reaction"))
+            self.assertEqual((data["sender"], data["emoji"]), (self.guest_id, "👏"))
+            await guest.send(type="reaction", emoji="🎉")
+            self.assertEqual((await guest.read("error"))["code"], "reaction_limit")
+            self.assertTrue(await host.receive_nothing(0.1))
+
+    async def test_hand_in_snapshot_and_lowering(self):
+        async with self.socket(self.guest) as guest:
+            await guest.send(type="hand", raised=1)
+            await guest.read("error")
+            await guest.send(type="hand", raised=True)
+            self.assertTrue((await guest.read("hand"))["raised"])
+            async with self.socket(self.host) as host:
+                self.assertTrue(next(p for p in host.people if p["id"] == self.guest_id)["raised"])
+                await guest.send(type="hand", raised=False)
+                self.assertFalse((await host.read("hand"))["raised"])
+
+    async def test_screen_does_not_require_camera(self):
+        async with self.pair() as (host, guest):
+            await guest.send(type="media", audio=True, video=False, sharing=True)
+            state = await host.read("media")
+            self.assertTrue(state["sharing"])
+            self.assertFalse(state["video"])

@@ -1,6 +1,8 @@
 # Zoom Workplace educational clone
 
-**Phase 1 proposal · 12 December 2026 · Implementation pending approval**
+**Original proposal · 12 December 2026**
+
+**Phase 9 scope update · 13 December 2026.** Keep guest access and add optional Django accounts with separate meeting ownership. Support concurrent screen and camera video, reactions, hands, view selection and device switching. Include local personal notes, dashboard search, profile editing, an owner-only Admin Center and factual meeting summaries. Keep unsupported services disabled or explained. The [checklist](TASKS.md) records implementation and verification separately from the original plan.
 
 The evaluator should be able to open a public URL, create a meeting, invite a second browser, schedule another meeting and verify both records after a refresh. The app should feel like the supplied Workplace web client throughout. Identify it visibly as an unofficial educational clone with no affiliation to Zoom.
 
@@ -81,7 +83,7 @@ Use original HTML, React, Tailwind, CSS and Lucide icons. Match the screenshots'
 
 ## P1 and exclusions
 
-Prioritize responsive tablet/mobile refinements and actual browser microphone and camera after P0. Then consider Channels presence and chat, small-room WebRTC, screen sharing, host mute-all and removal, locking and waiting-room admission. Verify each feature with independent clients before enabling it. Authentication is an assignment bonus and deferred for this deadline.
+Prioritize responsive tablet/mobile refinements and actual browser microphone and camera after P0. Then consider Channels presence and chat, small-room WebRTC, screen sharing, host mute-all and removal, locking and waiting-room admission. Verify each feature with independent clients before enabling it. The original plan deferred optional authentication until the higher-priority work passed.
 
 No paid plans, Zoom AI, cloud recording, external calendar synchronization, personal meeting IDs, email invitations, recurring events or advanced encryption claims. Hide unsupported features or mark them unavailable wherever shown. Do not simulate delivered messages, live video or security controls.
 

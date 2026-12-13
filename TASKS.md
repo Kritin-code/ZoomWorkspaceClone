@@ -1,6 +1,6 @@
 # Implementation checklist
 
-**Current status** — Phase 5 Railway deployment prepared locally on 13 December 2026. Submission target 4:30 PM IST, deadline 5 PM IST. See [frontend setup](frontend/README.md), [backend setup](backend/README.md), [PRD](PRD.md) and [architecture](ARCHITECTURE.md). Phase 4 is complete. The [Railway dashboard steps](README.md#railway-dashboard) and a public deployment check remain.
+**Current status** — Phase 9 on `feature/final-polish`, 13 December 2026. The project owner confirmed the Phase 5 Railway release passed 54 backend tests and 15 manual production checks. Keep `master` and `checkpoint/production-stable` at `da654b4`. Phase 9 is a local review build. Submission deadline is 5 PM IST. See [local steps](README.md#phase-9-local-walkthrough), [requirements](PRD.md) and [architecture](ARCHITECTURE.md).
 
 ## Phase 1 inspection
 
@@ -28,7 +28,7 @@
 - [x] Ran `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd run build` and `npm.cmd run test:browser` successfully. Django system check and all 32 tests passed with the static prefix fix.
 - [x] Verified the real Next dev server on localhost:3000 with Django on localhost:8000. Observed a single session bootstrap, authenticated-by-cookie dashboard requests and readable validation for malformed meeting input.
 - [x] Verified the real exported UI on isolated local Django/Uvicorn with independent Chrome profiles. Covered dashboard search, real database creation, copy, join, leave and rejoin, roster, host end, guest waiting, closed links, scheduling, editing, timezone switching, navigation, refresh, cancellation and offline recovery. The test uses temporary SQLite data.
-- [ ] Before deployment, verify production HTTPS, real domain invite links and persistent storage on the chosen host. Check the ASGI static response buffering warning on the hosting platform.
+- [x] Production verification followed in Phase 5. Keep monitoring the ASGI static response buffering warning.
 - [x] Received approval for Phase 4, then for Phase 5 deployment preparation.
 
 ## Phase 4 verification
@@ -43,9 +43,27 @@
 - [x] Completed an isolated npm ci and production export on Windows. Verified four pages and scanned 25 exported scripts for local development URLs. TypeScript, ESLint and the required browser workflows passed.
 - [x] Reran the fake-device media suites over HTTP/WS and HTTPS/WSS. Both passed after synchronizing the test with the first local display frame. Chrome had sometimes reported its initial viewport before the capture dimensions settled. Exact remote resolution checks remain in place. Windows logged connection resets during local TLS teardown.
 - [x] Tested real Uvicorn HTTP and WebSocket traffic locally with simulated Railway edge headers. The four routes and health returned 200. An authorized upgrade returned 101, a wrong Origin returned 403, and a missing CSRF token returned 403. Startup refused a missing Railway mount and a weak key. Restart preserved all five temporary meetings, seven visits and hosting rights. Temporary data was removed.
-- [x] Reviewed tracked paths and historical blobs for credentials, private material and unrelated files. One earlier commit has personal author metadata. Review privacy before public GitHub release. The repository has no configured remote.
+- [x] Reviewed tracked paths and historical blobs for credentials, private material and unrelated files. One earlier commit has personal author metadata. Review privacy before public GitHub release. This audit preceded production publication.
 - [x] Type-checked the optional Railway IaC file and evaluated it locally with SDK 3.22.0. No Railway login, plan, apply or public deployment was performed.
-- [ ] Docker is unavailable on the Windows machine. Verify the actual Linux image, volume ownership, Railway networking, domain, WebSocket upgrades and restart persistence on the service. Monitor WhiteNoise's static buffering warning. Keep the same volume and secret across releases.
+- [x] The project owner subsequently reported successful Railway deployment and production checks, including cross-network conferencing and restart persistence.
+
+## Phase 9 local verification
+
+- [x] Preserved guest creation and join, separated account and guest ownership, and added Django password validation, hashing, CSRF rotation and login throttling. The additive migration was checked on a temporary SQLite copy before local migration. Existing meetings, visits and sessions were preserved.
+- [x] All 64 backend tests, system and migration checks, TypeScript, ESLint and the static export passed. Used separate browser contexts on an isolated local database for the browser, media and TLS suites.
+- [x] Verified concurrent remote camera and screen decoding with increasing microphone bytes, late join, camera toggle during sharing, toolbar stop, simulated capture-ended event, presenter removal, reconnect on both sides and end cleanup. Tested device switching, pinning and views, reactions, hand synchronization, permission denial, chat without input devices and remote video on both sides after delayed permission.
+- [x] Verified notes persistence, upcoming and history search, profile editing, owner isolation, duration and attendance counts, login across browser contexts and guest restoration. Covered mobile layouts in desktop Chrome at phone viewport sizes.
+- [x] Simulated Railway proxy headers and two one-worker startups locally. Secure session and CSRF checks, origin enforcement, socket upgrade, SQLite continuity, signed-in ownership isolation and a missing mount check passed.
+- [ ] Before any release, review the [manual walkthrough](README.md#phase-9-local-walkthrough) on actual devices. Verify native browser stop, hardware switching and a cross-network call. Back up the Railway volume before an approved migration. Docker is unavailable locally. A Chromium virtual camera produced no transmitted frames in an early test. The suite switches to a different virtual device and checks inbound frames and audio bytes. Windows sometimes logs connection resets during TLS teardown. No Phase 9 production or hosted TURN check was performed.
+
+### Visible control audit
+
+| Surface | Working controls | Limits shown to the visitor |
+| --- | --- | --- |
+| Header and rail | Home, browser back/forward, recent meetings, search, Calendar, Profile, Admin Center | Information dialogs for products, pricing, download, upgrade, notifications, direct chat, contacts, More and general settings |
+| Home and Calendar | New meeting, Join, Schedule, event navigation and management, timezone, copying, notes and factual summaries | Read-only samples, explanation for recordings and unavailable scheduling integrations |
+| Profile and Admin Center | Save name, sign up, sign in and out, owner counts, schedule management, rejoin and confirmed end | No general user administration. Guest access stays separate. |
+| Meeting room | Audio, Video, Share, View, Pin, Invite, Participants, Chat, React, Raise/Lower Hand, host mute/removal, device settings, leave and end | Disabled captions, breakout rooms, whiteboards, scheduler and unsupported host permissions |
 
 ## One-day budget
 
@@ -68,7 +86,7 @@ The brief gives one day **from receipt**. The user confirmed the cutoff above. T
 
 ### 1. Foundation
 
-- [ ] Establish the remaining time, GitHub publishing access, repository destination, hosting account, budget and persistent disk availability. Resolve any cost or access issue early. Keep the existing empty directory intact.
+- [x] Railway hosting and persistent storage confirmed by the project owner.
 - [x] Create `backend/` with pinned dependencies, example configuration, Django settings, DRF, SQLite, sessions, CSRF, local CORS and health endpoint.
 - [x] Create `frontend/`, lock frontend packages, define lint, type-check and build scripts and test static export paths.
 - [x] Exclude private material from any deployment build context.
@@ -101,8 +119,8 @@ The brief gives one day **from receipt**. The user confirmed the cutoff above. T
 - [x] Refine tablet and mobile layouts.
 - [x] Add local camera/mic with explicit consent, track toggles, denial handling and cleanup.
 - [x] Add session-authorized Channels presence and group chat. Test invalid origins, cross-room isolation, membership revocation, reconnect and polling fallback.
-- [x] Added WebRTC audio/video mesh, display capture, guest moderation checks, host mute and removal. Authentication, meeting locking and waiting-room admission remain deferred.
-- [ ] Test calls across networks. Configure and verify TURN if necessary.
+- [x] Added WebRTC audio/video mesh, display capture, guest moderation checks, host mute and removal. Optional accounts followed in Phase 9. Meeting locking and waiting-room admission remain deferred.
+- [x] The project owner verified cross-network calls in Phase 5. Hosted TURN remains untested.
 
 ### 8. Release checks
 
@@ -113,8 +131,8 @@ The brief gives one day **from receipt**. The user confirmed the cutoff above. T
 
 ### 9–10. Deployment and handoff
 
-- [ ] Publish the reviewed repository to public GitHub. Build and deploy one service with HTTPS, the actual frontend origin, debug off, secure session settings and persistent SQLite. Migrate after mounting storage. Run the seed command. Check Django deployment settings.
-- [ ] Rehearse using the public invite from another browser. Verify protected actions and CSRF. If enabled, test WSS and media over HTTPS. Create a new schedule, restart and redeploy, and verify the same ID and start time survive.
+- [ ] Confirm repository visibility and submission links separately. Keep the feature branch local pending explicit release instructions.
+- [x] The owner reported the Phase 5 production rehearsal passed. Repeat for a future approved release.
 - [x] Documented setup, dependencies, verification, architecture, limitations and Railway release steps. Add the final verified public links at handoff.
 - [ ] Practice explaining how a meeting ID differs from host authority, why visits retain history, how local date input becomes UTC, why the disk matters and how signaling differs from media transport. Walk through the code behind one successful join and one denied action.
 - [ ] Check both URLs signed out, confirm no login or private assets are required, and supply the public GitHub and application links for submission.
@@ -124,7 +142,7 @@ The brief gives one day **from receipt**. The user confirmed the cutoff above. T
 | Risk | Trigger and response |
 | --- | --- |
 | One-day cutoff | Submission is due at 5 PM IST. If P0 slips, stop bonuses, retain the release window and report unfinished requirements. |
-| Public deployment | No remote configured. Account access, costs and persistent hosting remain unverified. Establish a viable host during setup. Ephemeral storage fails the requirement. |
+| Public deployment | Keep the stable Railway release isolated from local work. A release can interrupt ongoing calls. Keep the volume, origin and secret stable. |
 | Host impersonation or loss | Never derive ownership from a default profile or submitted name. Test hostile role claims and separate sessions. Explain cookie loss and shared-tab behavior. |
 | SQLite contention or loss | Keep one instance and short writes, test concurrent transitions and verify real records after redeploy. Back up before migrations. |
 | Wrong time or stale roster | Timezone data installed. Verify suspended-tab behavior on release devices. Document the heartbeat grace period. |

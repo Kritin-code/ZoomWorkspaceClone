@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Mic, MicOff, SendHorizontal, Video, VideoOff, Volume2 } from "lucide-react";
-import type { Chat, Person } from "@/hooks/useConference";
+import { Hand, Mic, MicOff, SendHorizontal, Video, VideoOff, Volume2 } from "lucide-react";
+import { reactions, type Chat, type Person } from "@/hooks/useConference";
 import type { Remote } from "@/lib/mesh";
 import { initials } from "@/lib/time";
 
@@ -11,12 +11,13 @@ export function status(person: Person, remote?: Remote) {
     case "connected": return "Connected";
     case "failed": return "Connection failed";
     case "disconnected": return "Disconnected";
+    case "new": return person.audio || person.video || person.sharing ? "Connecting…" : "No media";
     default: return "Connecting…";
   }
 }
 
-export function Tile({person, stream, remote, retry}: {
-  person: Person; stream?: MediaStream; remote?: Remote; retry: () => void;
+export function Tile({person, stream, remote, retry, emoji}: {
+  emoji?: keyof typeof reactions; person: Person; stream?: MediaStream; remote?: Remote; retry: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [blocked, setBlocked] = useState(false);
@@ -39,6 +40,8 @@ export function Tile({person, stream, remote, retry}: {
     <video autoPlay playsInline muted={person.is_self} ref={video}
       aria-label={person.display_name} style={{opacity: show ? 1 : 0}}/>
     {!show && <div className="avatar">{initials(person.display_name)}</div>}
+    {person.raised && <span role="img" aria-label="Hand raised" className="raised">✋</span>}
+    {emoji && <span role="img" aria-label={reactions[emoji]} className="reaction">{emoji}</span>}
     {blocked && stream && <button className="playback" onClick={() =>
       video.current?.play().then(() => setBlocked(false)).catch(() => setBlocked(true))}>
       <Volume2 size={16}/>Play audio and video</button>}
@@ -51,7 +54,7 @@ export function Tile({person, stream, remote, retry}: {
 }
 
 export function Devices({person}: {person: Person}) {
-  return <>{person.audio ? <Mic aria-label="Unmuted" className="enabled"/> : <MicOff aria-label="Muted"/>}
+  return <>{person.raised && <Hand className="hand" aria-label="Hand raised"/>}{person.audio ? <Mic aria-label="Unmuted" className="enabled"/> : <MicOff aria-label="Muted"/>}
     {person.video ? <Video aria-label="Video on" className="enabled"/> : <VideoOff aria-label="Video off"/>}</>;
 }
 

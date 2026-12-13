@@ -62,11 +62,45 @@ async function connected(page, count) {
     }
     await wait(150);
   }
-  const diagnostic = await page.evaluate(() => ({
+  const diagnostic = await page.evaluate(async () => ({
     peers: window.calls.map(pc => [pc.connectionState, pc.signalingState, pc.iceConnectionState]),
+    media: await Promise.all(window.calls.map(async pc => ({
+      senders: pc.getSenders().map(s => s.track && [s.track.kind,s.track.readyState,s.track.enabled]),
+      stats: [...(await pc.getStats()).values()].filter(s => ["inbound-rtp","outbound-rtp"].includes(s.type))
+        .map(s => [s.type,s.kind,s.bytesReceived ?? s.bytesSent,s.framesDecoded ?? s.framesEncoded])
+    }))),
     video: [...document.querySelectorAll("video")].map(v => [v.videoWidth, v.currentTime, v.paused]),
   }));
   assert.fail("Timed out waiting for decoded audio/video " + JSON.stringify(diagnostic));
+}
+
+async function simultaneous(page, name = "Alex Morgan") {
+  const sample = async () => page.evaluate(async name => {
+    const camera = [...document.querySelectorAll('.tile[data-self="false"] video')].find(v => v.ariaLabel === name);
+    const screen = document.querySelector(".screen-tile video");
+    if (!screen?.videoWidth || !camera?.videoWidth || !screen.muted || camera.muted) return null;
+    const [cam, mic, display] = [camera.srcObject.getVideoTracks()[0], camera.srcObject.getAudioTracks()[0],
+      screen.srcObject.getVideoTracks()[0]];
+    if (!cam || !display || !mic || cam === display || screen.srcObject.getAudioTracks().length) return null;
+    const pc = window.calls.find(pc => pc.connectionState === "connected" &&
+      [cam,mic,display].every(track => pc.getReceivers().some(r => r.track === track && !track.muted)));
+    if (!pc) return null;
+    const stats = [...(await pc.getStats()).values()];
+    const value = (track,key) => stats.filter(r => r.type === "inbound-rtp" && r.trackIdentifier === track.id)
+      .reduce((sum,r) => sum + (r[key] || 0),0);
+    return {camera: value(cam,"framesDecoded"), screen: value(display,"framesDecoded"), audio: value(mic,"bytesReceived")};
+  }, name);
+  let first;
+  for (let n = 0; n < 80; n++) {
+    const current = await sample();
+    if (first && current && Object.keys(first).every(k => current[k] > first[k])) {
+      console.log("Simultaneous inbound frames and audio bytes OK", first, current);
+      return;
+    }
+    if (current && !first) first = current;
+    await wait(180);
+  }
+  assert.fail("Missing concurrent remote camera, screen or audio " + JSON.stringify(first));
 }
 
 async function stopped(page) {
@@ -169,13 +203,68 @@ export async function verifyMedia({host, guest, newPage, origin, click, see, but
   await track(guest, "audio", true);
   console.log("Track toggles, text rendering, chat, forged actions and host mute OK");
 
+  await click(guest, "Raise Hand");
+  await see(host.locator(".person").filter({hasText:"Casey Lee"}).getByLabel("Hand raised"));
+  await click(guest, "React");
+  await click(guest, "Applause");
+  await see(host.locator('.tile[data-self="false"]').getByLabel("Applause"));
+  await see(guest.locator('.tile[data-self="true"]').getByLabel("Applause"));
+  await capture(host, "reactions");
+  await click(guest, "Lower Hand");
+  await host.getByLabel("Hand raised").first().waitFor({state:"detached"});
+  await guest.getByLabel("Meeting view").selectOption("speaker");
+  await see(guest.locator(".featured .tile"));
+  await click(guest, "Pin Casey Lee");
+  await see(guest.locator('.featured [data-self="true"]'));
+  await click(guest, "Unpin Casey Lee");
+  await guest.getByLabel("Meeting view").selectOption("gallery");
+  await guest.locator(".featured").waitFor({state:"detached"});
+  await guest.getByLabel("Meeting view").selectOption("auto");
+  await click(guest.getByRole("main"), "More");
+  await click(dialog(guest), "Settings");
+  for (const label of ["Camera","Microphone"]) {
+    const select = dialog(guest).getByLabel(label, {exact:true});
+    await select.locator("option").nth(1).waitFor({state:"attached"});
+    const alternative = await select.evaluate(el => [...el.options].filter(o => o.value && !o.selected).at(-1)?.value);
+    if (alternative) {
+      const kind = label === "Camera" ? "video" : "audio";
+      await select.selectOption(alternative);
+      await guest.waitForFunction(({kind, alternative}) => window.calls.some(pc => pc.getSenders().some(s =>
+        s.track?.kind === kind && s.track.getSettings().deviceId === alternative)), {kind, alternative});
+      console.log("Switched device OK", label);
+    }
+  }
+  // A local preview alone would miss capture devices that produce no encoded frames.
+  const received = () => host.evaluate(async () => {
+    const pc = window.calls.find(p => p.connectionState === "connected");
+    const rows = [...(await pc.getStats()).values()].filter(r => r.type === "inbound-rtp");
+    return {frames: rows.find(r => r.kind === "video" && r.framesDecoded)?.framesDecoded,
+      bytes: rows.find(r => r.kind === "audio")?.bytesReceived};
+  });
+  const before = await received();
+  await wait(1200);
+  const after = await received();
+  assert.ok(after.frames > before.frames && after.bytes > before.bytes, "New devices transmit video and audio");
+  console.log("Media after device switch OK", before, after);
+  await capture(guest, "settings");
+  await click(guest, "Done");
+  await host.getByLabel("Applause").waitFor({state:"detached"});
+  for (const label of ["Thumbs up", "Heart", "Laughter", "Surprise", "Celebration"]) {
+    await click(guest, "React");
+    await click(guest, label);
+    await see(host.locator('.tile[data-self="false"]').getByLabel(label));
+    await wait(1100);
+  }
+  console.log("All six reactions, expiry, hands, settings, speaker pin and gallery OK");
+
   await click(host, "Share");
   await host.waitForFunction(() => window.shares[0]?.readyState === "live"
     && window.calls.some(pc => pc.getSenders().some(s => s.track === window.shares[0])));
   await see(guest.getByText(/Sharing screen/));
   // Before the first display frame Chrome can report the viewport as the capture size.
   await host.waitForFunction(() => {
-    const preview = document.querySelector('.tile[data-self="true"] video');
+    const preview = document.querySelector('.screen-tile video');
+    if (!preview) return false;
     const track = window.shares[0];
     const {width, height} = track.getSettings();
     return preview.srcObject?.getVideoTracks()[0] === track && preview.readyState >= 2
@@ -186,11 +275,27 @@ export async function verifyMedia({host, guest, newPage, origin, click, see, but
     return {width,height};
   });
   await guest.waitForFunction(({width,height}) => {
-    const video = document.querySelector('.tile[data-self="false"] video');
-    return video.videoWidth === width && video.videoHeight === height;
+    const video = document.querySelector('.screen-tile video');
+    return video && video.videoWidth === width && video.videoHeight === height;
   }, dimensions);
   console.log("Remote display capture", dimensions);
+  await track(host, "video", true);
+  await track(host, "audio", true);
+  await simultaneous(guest);
   await capture(guest, "screen-share");
+  await guest.getByLabel("Meeting view").selectOption("gallery");
+  await see(guest.locator('[data-view="gallery"] .screen-tile'));
+  await guest.getByLabel("Meeting view").selectOption("speaker");
+  await click(guest, "Pin Casey Lee");
+  await see(guest.locator('.featured [data-self="true"]'));
+  await guest.getByLabel("Meeting view").selectOption("presentation");
+  await see(guest.locator(".featured .screen-tile"));
+  await click(host, "Video");
+  await track(host, "video", false);
+  await see(guest.locator('.tile[data-self="false"] .avatar'));
+  await see(guest.locator(".screen-tile video"));
+  await click(host, "Video");
+  await simultaneous(guest);
   await click(host, "Stop Share");
   await track(host, "video", true);
   await host.waitForFunction(() => window.shares[0].readyState === "ended");
@@ -206,11 +311,20 @@ export async function verifyMedia({host, guest, newPage, origin, click, see, but
   await see(button(host, "Share"));
   console.log("Share stop, synthetic ended event and camera restoration OK");
 
+  await click(host, "Share");
+  await see(button(host, "Stop Share"));
   await join(third, "Jordan Park");
+  await simultaneous(third);
   console.log("Three-way mesh", await Promise.all(pages.map(p => connected(p, 2))));
   await see(host.getByText("Participants (3)"));
   await capture(host, "three-person");
   await third.setViewportSize({width:390,height:844});
+  await third.waitForFunction(() => {
+    const screen = document.querySelector(".featured .screen-tile")?.getBoundingClientRect();
+    const cameras = [...document.querySelectorAll(".tile")].map(tile => tile.getBoundingClientRect());
+    return screen && screen.height > 135 && screen.width <= innerWidth && cameras.length === 3 &&
+      cameras.every(rect => rect.top >= screen.bottom && rect.right <= innerWidth);
+  });
   await capture(third, "mobile-media");
   await click(third, "Leave");
   await click(third, "Leave Meeting");
@@ -219,6 +333,9 @@ export async function verifyMedia({host, guest, newPage, origin, click, see, but
   await see(host.getByText("Participants (2)"));
   await join(third, "Jordan Park", true);
   await Promise.all(pages.map(p => connected(p, 2)));
+  await click(host, "Stop Share");
+  await click(third, "Share");
+  await simultaneous(host, "Jordan Park");
   await click(host, "Remove Jordan Park");
   await click(host, "Remove participant");
   await see(third.getByText(/host removed you/));
@@ -231,10 +348,24 @@ export async function verifyMedia({host, guest, newPage, origin, click, see, but
   assert.ok(denied);
   await see(host.getByText("Participants (2)"));
   console.log("Leave, rejoin, removal, socket rejection and cleanup OK");
+  await host.locator(".screen-tile").waitFor({state:"detached"});
+  await click(host, "Share");
+  await simultaneous(guest);
   await guest.evaluate(() => window.sockets.at(-1).close());
   await guest.waitForFunction(() => window.sockets.length === 2);
   await Promise.all([connected(host, 1), connected(guest, 1)]);
+  await simultaneous(guest);
   console.log("Socket reconnect and peer replacement OK");
+  await click(host, "Raise Hand");
+  await see(guest.getByLabel("Hand raised"));
+  await host.evaluate(() => window.sockets.at(-1).close());
+  await host.waitForFunction(() => window.sockets.length === 2);
+  await Promise.all([connected(host, 1), connected(guest, 1)]);
+  await simultaneous(guest);
+  await see(guest.locator('.tile[data-self="false"] .raised'));
+  await click(host, "Lower Hand");
+  await guest.locator(".raised").waitFor({state:"detached"});
+  console.log("Presenter reconnect restored live camera, display, audio and hand OK");
   await click(host, "End");
   await click(host, "End Meeting for All");
   await see(guest.getByText("Meeting ended.", {exact:true}));

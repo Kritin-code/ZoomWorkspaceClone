@@ -5,15 +5,18 @@ import type { Participant } from "@/lib/types";
 
 interface Devices {audio: boolean; video: boolean; sharing: boolean}
 
-function outgoing(stream: MediaStream, display: MediaStreamTrack | null) {
-  return new MediaStream(display ? [...stream.getAudioTracks(), display] : stream.getTracks());
-}
-export type Person = Participant & Partial<Devices> & {connection?: string | null};
+export const reactions = {
+  "👍": "Thumbs up", "👏": "Applause", "❤️": "Heart", "😂": "Laughter", "😮": "Surprise", "🎉": "Celebration",
+};
+type Emoji = keyof typeof reactions;
+export type Person = Participant & Partial<Devices> & {connection?: string | null; raised?: boolean};
 export interface Chat {type: "chat"; sender: string; name: string; text: string; at: string}
 type Frame = Chat | Signal
   | {type: "hello"; id: string; connection: string; ice: RTCIceServer[]}
   | {type: "roster"; participants: Person[]}
   | ({type: "media"; sender: string; connection: string} & Devices)
+  | {type: "reaction"; connection: string; emoji: Emoji}
+  | {type: "hand"; connection: string; sender: string; raised: boolean}
   | {type: "mute_all"; host: string}
   | {type: "error"; code: string}
   | {type: "removed" | "expired" | "ended" | "replaced"};
@@ -41,9 +44,10 @@ export function useConference(id: string, self: string | undefined, live: RefObj
   const [chat, setChat] = useState<Chat[]>([]);
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
-  const restoreCamera = useRef(false);
+  const raised = useRef(false);
+  const [emojis, setEmojis] = useState<Record<string, Emoji>>({});
   const display = useRef<MediaStreamTrack | null>(null);
-  const [sharing, setSharing] = useState(false);
+  const [screen, setScreen] = useState<MediaStream>();
   const [choosing, setChoosing] = useState(false);
   const [local, setLocal] = useState<MediaStream>();
   const [reconnecting, setReconnecting] = useState(false);
@@ -66,15 +70,16 @@ export function useConference(id: string, self: string | undefined, live: RefObj
   const publish = useCallback(() => {
     const stream = devices.current;
     if (!stream) return;
-    const preview = outgoing(stream, display.current);
+    const preview = new MediaStream(stream.getTracks());
     setLocal(preview);
-    mesh.current?.publish(preview);
+    mesh.current?.publish({camera: preview, display: display.current});
     announce(preview);
   }, [announce]);
 
   useEffect(() => {
     if (!self) return;
     let disposed = false;
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
     let retry: ReturnType<typeof setTimeout>;
     let delay = 1000;
     const stream = devices.current = new MediaStream();
@@ -96,7 +101,8 @@ export function useConference(id: string, self: string | undefined, live: RefObj
             if (typeof RTCPeerConnection !== "undefined") {
               mesh.current = new Mesh(data.connection, data.ice, send, setRemote);
             } else setNotice("This browser does not support live calls.");
-            if (stream.getTracks().length || display.current) announce(outgoing(stream, display.current));
+            if (stream.getTracks().length || display.current) announce(stream);
+            if (raised.current) send({type: "hand", raised: true});
             break;
           case "roster":
             live.current = true;
@@ -104,7 +110,7 @@ export function useConference(id: string, self: string | undefined, live: RefObj
             setReconnecting(false);
             setRoster(data.participants);
             try {
-              mesh.current?.sync(data.participants.flatMap(p => p.connection || []), outgoing(stream, display.current));
+              mesh.current?.sync(data.participants.flatMap(p => p.connection || []), {camera: stream, display: display.current});
             } catch {
               setNotice("Could not start the peer connection. Check browser and ICE settings.");
             }
@@ -116,6 +122,24 @@ export function useConference(id: string, self: string | undefined, live: RefObj
             setRoster(list => list?.map(p => p.connection === data.connection
               ? {...p, audio: data.audio, video: data.video, sharing: data.sharing} : p));
             break;
+          case "hand":
+            if (data.sender === self) raised.current = data.raised;
+            setRoster(list => list?.map(p => p.connection === data.connection ? {...p, raised: data.raised} : p));
+            break;
+          case "reaction": {
+            const key = data.connection;
+            clearTimeout(timers.get(key));
+            setEmojis(prev => ({...prev, [key]: data.emoji}));
+            timers.set(key, setTimeout(() => {
+              timers.delete(key);
+              setEmojis(prev => {
+                const next = {...prev};
+                delete next[key];
+                return next;
+              });
+            }, 4000));
+            break;
+          }
           case "chat":
             setChat(list => [...list.slice(-199), data]);
             break;
@@ -128,7 +152,8 @@ export function useConference(id: string, self: string | undefined, live: RefObj
             } else setNotice("Mute request sent to everyone else.");
             break;
           case "error":
-            if (data.code !== "peer_unavailable") setNotice("Could not perform that action. Check your role or try again.");
+            if (data.code === "reaction_limit") setNotice("Please wait a second before reacting again.");
+            else if (data.code !== "peer_unavailable") setNotice("Could not perform that action. Check your role or try again.");
             break;
           default:
             finish(terminalMessages[data.type]);
@@ -154,6 +179,7 @@ export function useConference(id: string, self: string | undefined, live: RefObj
       request.current++;
       live.current = false;
       clearTimeout(retry);
+      timers.forEach(timer => clearTimeout(timer));
       socket.current?.close();
       socket.current = null;
       mesh.current?.close();
@@ -176,12 +202,23 @@ export function useConference(id: string, self: string | undefined, live: RefObj
     };
   }, [id, self, finish, live, announce, publish, send]);
 
-  async function toggle(kind: "audio" | "video" | "both") {
+  const hasInput = !!local?.getTracks().length || !!screen;
+  useEffect(() => {
+    // One fresh negotiation after first consent if no peer could start ICE.
+    const current = mesh.current;
+    if (!hasInput || !current?.stalled()) return;
+    const timer = setTimeout(() => {
+      if (mesh.current === current && current.stalled()) socket.current?.close();
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [hasInput]);
+
+  async function toggle(kind: "audio" | "video" | "both", deviceId?: string) {
     const stream = devices.current;
     if (!stream || pending) return;
     setNotice("");
     const existing = stream.getTracks().find(t => t.kind === kind);
-    if (existing) {
+    if (existing && !deviceId) {
       existing.enabled = !existing.enabled;
       publish();
       return;
@@ -190,13 +227,20 @@ export function useConference(id: string, self: string | undefined, live: RefObj
     const mute = lastMute.current;
     setPending(true);
     try {
+      const selection = deviceId ? {deviceId: {exact: deviceId}} : {};
       const input = await navigator.mediaDevices.getUserMedia({
-        audio: kind !== "video", video: kind !== "audio" && {width: {ideal: 640}, height: {ideal: 360}},
+        audio: kind !== "video" && selection,
+        video: kind !== "audio" && {...selection, width: {ideal: 640}, height: {ideal: 360}},
       });
       for (const track of input.getTracks()) {
         if (ticket !== request.current) {
           track.stop();
           continue;
+        }
+        if (existing) {
+          track.enabled = existing.enabled;
+          stream.removeTrack(existing);
+          existing.stop();
         }
         if (track.kind === "audio" && mute !== lastMute.current) track.enabled = false;
         stream.addTrack(track);
@@ -217,9 +261,7 @@ export function useConference(id: string, self: string | undefined, live: RefObj
   function stopSharing(track: MediaStreamTrack) {
     if (display.current !== track) return;
     display.current = null;
-    const camera = devices.current?.getVideoTracks()[0];
-    if (camera) camera.enabled = restoreCamera.current;
-    setSharing(false);
+    setScreen(undefined);
     publish();
   }
 
@@ -245,12 +287,9 @@ export function useConference(id: string, self: string | undefined, live: RefObj
         return;
       }
       const track = capture.getVideoTracks()[0];
-      const camera = stream.getVideoTracks()[0];
-      restoreCamera.current = !!camera?.enabled;
-      if (camera) camera.enabled = false;
       display.current = track;
       track.onended = () => stopSharing(track);
-      setSharing(true);
+      setScreen(capture);
       publish();
     } catch {
       setNotice("Screen sharing cancelled or unavailable. Your camera settings are unchanged.");
@@ -259,6 +298,6 @@ export function useConference(id: string, self: string | undefined, live: RefObj
     }
   }
 
-  return {roster, remote, local, chat, notice, pending, reconnecting, send, toggle, sharing, choosing, share,
+  return {roster, remote, local, chat, notice, pending, reconnecting, send, toggle, sharing: !!screen, screen, emojis, choosing, share,
     dismiss: () => setNotice(""), reconnect: () => socket.current?.close()};
 }

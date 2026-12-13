@@ -1,4 +1,4 @@
-import type { Dashboard, Meeting, Preview, Room, Schedule, Session } from "./types";
+import type { Dashboard, Meeting, Preview, Room, Schedule, Session, Summary } from "./types";
 
 const base = process.env.NEXT_PUBLIC_API_BASE ||
   (process.env.NODE_ENV === "development" ? "http://localhost:8000/api/" : "/api/");
@@ -80,6 +80,26 @@ async function call<T>(path: string, body?: object, method = body ? "POST" : "GE
 type Detail = { meeting: Meeting };
 
 export const api = {
+  async account(action: "signup" | "login" | "logout", credentials?: {username: string; password: string}) {
+    const {csrf_token} = await session();
+    const next = await request<Session>("account/" + action + "/", "POST", credentials || {}, csrf_token);
+    pending = Promise.resolve(next);
+    return next;
+  },
+  async profile(display_name: string) {
+    const {csrf_token} = await session();
+    const result = await request<Session>("session/", "PATCH", {display_name}, csrf_token);
+    pending = Promise.resolve(result);
+    return result;
+  },
+  async owned() {
+    await call<{status: "ok"}>("reconcile/", {});
+    return call<Dashboard>("owned/");
+  },
+  async summaries() {
+    await call<{status: "ok"}>("reconcile/", {});
+    return call<{summaries: Summary[]}>("summaries/");
+  },
   async dashboard() {
     await call<{ status: "ok" }>("reconcile/", {});
     return call<Dashboard>("");

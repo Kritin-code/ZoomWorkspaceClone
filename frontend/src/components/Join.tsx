@@ -4,9 +4,9 @@ import { api, message } from "@/lib/api";
 import { meetingPath } from "@/lib/time";
 import Modal, { Alert } from "./Modal";
 
-export default function Join({initial = "", close}: {initial?: string; close: () => void}) {
+export default function Join({initial = "", defaultName, close}: {initial?: string; defaultName: string; close: () => void}) {
   const [reference, setReference] = useState(initial);
-  const [name, setName] = useState("");
+  const [name, setName] = useState(defaultName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const router = useRouter();

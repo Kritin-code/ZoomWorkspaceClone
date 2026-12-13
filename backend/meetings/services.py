@@ -63,12 +63,12 @@ def register(meeting, visitor, name, now):
 
 
 @transaction.atomic
-def create_meeting(visitor, fields):
+def create_meeting(visitor, fields, display_name=DEFAULT_NAME):
     if "scheduled_at" in fields:
         return create_with_id(owner_uuid=visitor, status=Status.SCHEDULED, **fields)
     now = timezone.now()
     meeting = create_with_id(owner_uuid=visitor, status=Status.ACTIVE, started_at=now, **fields)
-    register(meeting, visitor, DEFAULT_NAME, now)
+    register(meeting, visitor, display_name, now)
     return meeting
 
 
@@ -109,7 +109,7 @@ def require_active(meeting):
 
 
 @transaction.atomic
-def change_schedule(public_id, visitor, action, fields):
+def change_schedule(public_id, visitor, action, fields, display_name=DEFAULT_NAME):
     meeting = find_meeting(public_id)
     require_owner(meeting, visitor)
     if meeting.status != Status.SCHEDULED:
@@ -118,7 +118,7 @@ def change_schedule(public_id, visitor, action, fields):
     if action == "start":
         meeting.status = Status.ACTIVE
         meeting.started_at = now
-        register(meeting, visitor, DEFAULT_NAME, now)
+        register(meeting, visitor, display_name, now)
     elif action == "cancel":
         meeting.status = Status.CANCELLED
         meeting.cancelled_at = now

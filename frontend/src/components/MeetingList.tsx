@@ -8,23 +8,28 @@ interface Props {
   zone: string;
   select: (meeting: Meeting) => void;
   query: string;
+  owned: boolean;
 }
 
-export default function MeetingList({data, zone, select, query}: Props) {
+export default function MeetingList({data, zone, select, query, owned}: Props) {
   const groups = [
     ["active", "Active meetings", Video],
     ["overdue", "Overdue meetings", History],
     ["upcoming", "Upcoming meetings", CalendarDays],
     ["recent", "Recent meetings", History],
   ] as const;
+  const needle = query.toLocaleLowerCase();
+  const digits = /^[\d\s-]+$/.test(needle) ? needle.replace(/\D/g,"") : "";
   return <>
     {query && <div className="flex justify-between gap-3 break-all">Results for “{query}” <Link href="/">Clear</Link></div>}
     {groups.map(([key, title, Icon]) => {
-      const rows = data[key].filter(m => !query || m.title.toLowerCase().includes(query.toLowerCase()) || m.id.includes(query.replaceAll(" ", "")));
+      const rows = data[key].filter(m => !query || (digits && m.id.includes(digits)) ||
+        [m.title, m.description, displayDate((m.started_at || m.scheduled_at)!, zone)]
+          .some(value => value.toLocaleLowerCase().includes(needle)));
       if (!rows.length && (key === "active" || key === "overdue")) return null;
       return <section className="meeting-list" id={key} key={key}>
         <div className="list-head"><Icon size={20}/><h2>{title}</h2>
-          {key === "upcoming" && <Link href="/calendar/">View calendar</Link>}
+          {!owned && key === "upcoming" && <Link href="/calendar/">View calendar</Link>}
         </div>
         {!rows.length && <p className="muted px-6 pb-5">No {query ? "matching " : ""}{title.toLowerCase()}</p>}
         {rows.map(m => {

@@ -1,10 +1,21 @@
 // Connection IDs change on every reconnect. One side of each pair always
-// creates the offer. Two permanent senders let devices change without new offers.
+// creates the offer. Three permanent senders let devices change without new offers.
 export type Signal =
   | {type: "offer" | "answer"; sender: string; sdp: string}
   | {type: "ice"; sender: string; candidate: RTCIceCandidateInit};
 
+export interface Sources {
+  camera: MediaStream;
+  display: MediaStreamTrack | null;
+}
+
+// Both peers negotiate this fixed m-line order before any devices are required.
+const slots = ["audio", "video", "video"] as const;
+const screenSlot = 2;
+
 export interface Remote {
+  screen: MediaStream;
+  audioLevel: () => number;
   status: RTCPeerConnectionState;
   stream: MediaStream;
 }
@@ -14,12 +25,13 @@ type Emit = (event: object) => void;
 class Peer {
   private pc: RTCPeerConnection;
   private stream = new MediaStream();
+  private screen = new MediaStream();
   private queued: RTCIceCandidateInit[] = [];
   private pending = Promise.resolve();
-  private local: MediaStream;
+  private local: Sources;
   private initiator: boolean;
 
-  constructor(self: string, private id: string, iceServers: RTCIceServer[], local: MediaStream,
+  constructor(self: string, private id: string, iceServers: RTCIceServer[], local: Sources,
     private send: Emit, private update: (remote: Remote) => void) {
     const pc = this.pc = new RTCPeerConnection({iceServers});
     this.local = local;
@@ -28,12 +40,14 @@ class Peer {
       if (candidate?.candidate) send({type: "ice", to: id, candidate: candidate.toJSON()});
     };
     pc.onconnectionstatechange = () => this.report();
-    pc.ontrack = ({track}) => {
-      this.stream.addTrack(track);
+    pc.ontrack = ({track, transceiver}) => {
+      const index = pc.getTransceivers().indexOf(transceiver);
+      const target = index === screenSlot ? this.screen : this.stream;
+      target.addTrack(track);
       this.report();
     };
     if (this.initiator) {
-      for (const kind of ["audio", "video"]) pc.addTransceiver(kind, {direction: "sendrecv"});
+      for (const kind of slots) pc.addTransceiver(kind, {direction: "sendrecv"});
       this.enqueue(async () => {
         await this.attach();
         await this.describe(await pc.createOffer());
@@ -42,8 +56,12 @@ class Peer {
     this.report();
   }
 
-  private report() {
-    this.update({status: this.pc.connectionState, stream: this.stream});
+  private report(status = this.pc.connectionState) {
+    this.update({status, stream: this.stream, screen: this.screen, audioLevel: () => {
+      const mic = this.pc.getTransceivers()[0]?.receiver;
+      if (!mic?.getSynchronizationSources || this.pc.connectionState !== "connected") return 0;
+      return mic.getSynchronizationSources()[0]?.audioLevel ?? 0;
+    }});
   }
 
   private enqueue(work: () => Promise<void>) {
@@ -52,7 +70,7 @@ class Peer {
     }).catch(() => {
       if (this.pc.signalingState === "closed") return;
       this.close();
-      this.update({status: "failed", stream: this.stream});
+      this.report("failed");
     });
   }
 
@@ -64,14 +82,17 @@ class Peer {
   }
 
   private async attach() {
-    await Promise.all(this.pc.getTransceivers().map(async t => {
-      const track = this.local.getTracks().find(track => track.kind === t.receiver.track.kind);
+    const {camera, display} = this.local;
+    const tracks = [camera.getAudioTracks()[0], camera.getVideoTracks()[0], display];
+    await Promise.all(this.pc.getTransceivers().map(async (t, index) => {
+      if (t.receiver.track.kind !== slots[index]) throw new Error("Unexpected media layout");
+      const track = tracks[index];
       t.direction = "sendrecv";
       if (t.sender.track !== (track ?? null)) await t.sender.replaceTrack(track ?? null);
     }));
   }
 
-  publish(stream: MediaStream) {
+  publish(stream: Sources) {
     this.local = stream;
     this.enqueue(() => this.attach());
   }
@@ -98,6 +119,7 @@ class Peer {
     this.pc.ontrack = this.pc.onicecandidate = this.pc.onconnectionstatechange = null;
     this.pc.close();
     this.stream.getTracks().forEach(track => track.stop());
+    this.screen.getTracks().forEach(track => track.stop());
   }
 }
 
@@ -107,7 +129,7 @@ export class Mesh {
   constructor(private self: string, private ice: RTCIceServer[], private send: Emit,
     private update: (remote: Record<string, Remote>) => void) {}
 
-  sync(ids: string[], local: MediaStream) {
+  sync(ids: string[], local: Sources) {
     for (const [id, peer] of this.peers) {
       if (!ids.includes(id)) {
         peer.close();
@@ -125,8 +147,15 @@ export class Mesh {
     this.update({...this.remote});
   }
 
-  publish(stream: MediaStream) {
+  publish(stream: Sources) {
     this.peers.forEach(peer => peer.publish(stream));
+  }
+
+  // With neither side permitted to capture, ICE can finish gathering without
+  // a usable candidate pair. Never interrupt an established call to retry it.
+  stalled() {
+    const peers = Object.values(this.remote);
+    return peers.length > 0 && peers.every(p => p.status === "new" || p.status === "failed");
   }
 
   receive(signal: Signal) {

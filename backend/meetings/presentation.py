@@ -2,6 +2,7 @@
 from datetime import timedelta
 
 from django.conf import settings
+from django.db.models import Count
 from django.utils import timezone
 
 from .errors import MeetingError
@@ -49,10 +50,12 @@ def room(meeting, visitor):
     return {"meeting": summary(meeting, visitor), "participants": participants}
 
 
-def dashboard(visitor):
+def dashboard(visitor, *, owned=False):
     now = timezone.now()
     result = {"upcoming": [], "overdue": [], "active": [], "recent": []}
     meetings = visible_meetings(visitor).exclude(status=Meeting.Status.CANCELLED)
+    if owned:
+        meetings = meetings.filter(owner_uuid=visitor, seed_key=None)
     for meeting in meetings.order_by("scheduled_at", "pk"):
         if meeting.status == Meeting.Status.SCHEDULED:
             group = "upcoming" if meeting.scheduled_at >= now else "overdue"
@@ -75,4 +78,15 @@ def calendar_events(visitor, start, end):
     return [
         summary(meeting, visitor) for meeting in candidates.order_by("scheduled_at")
         if meeting.scheduled_at + timedelta(minutes=meeting.duration_minutes) > start
+    ]
+
+
+def summaries(visitor):
+    meetings = visible_meetings(visitor).filter(status=Meeting.Status.ENDED).annotate(
+        attendee_count=Count("visits__visitor_uuid", distinct=True),
+        visit_count=Count("visits"),
+    ).order_by("-ended_at", "-pk")
+    return [
+        {**summary(meeting, visitor), "attendee_count": meeting.attendee_count, "visit_count": meeting.visit_count}
+        for meeting in meetings
     ]

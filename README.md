@@ -2,6 +2,8 @@
 
 An unofficial educational Zoom Workplace clone. Create an instant meeting, join by ID or invitation, or schedule one from the dashboard and calendar. Small groups can use live audio, video, chat and screen sharing. Hosts can mute guests, remove participants or end a meeting.
 
+**Release status.** The project owner verified the Phase 5 Railway release, including cross-network conferencing and persistent SQLite. Phase 9 is local to `feature/final-polish`. Keep the production checkpoint in place until the new features have been reviewed. For an existing local checkout, run `migrate` before starting Django. The new tables support optional accounts. No new packages or environment variables are required.
+
 ## Start locally
 
 Use Python 3.13.2, Node 24.15.0 and npm 11.12.1. In Windows PowerShell from the repository root, run `python -m venv .venv` once on a clean checkout. Skip that step if the virtual environment already exists.
@@ -27,7 +29,7 @@ Open [Home](http://localhost:3000/), select **New meeting** and copy the link fr
 
 ## How it works
 
-Django owns identity and writes attendance to SQLite. Next.js renders the UI. Django Channels passes the connection details between browsers over a WebSocket. The browsers exchange media using WebRTC. A participant can decline device access and continue using the room. Chat is temporary. There are no accounts. Keep the host cookie and share invitations only with intended guests.
+Django owns identity and writes attendance to SQLite. Next.js renders the UI. Django Channels passes the connection details between browsers over a WebSocket. The browsers exchange media using WebRTC. A participant can decline device access and continue using the room. Chat is temporary. Accounts are optional. Keep the guest host cookie and share invitations only with intended guests.
 
 - [Backend commands, tests and code walkthrough](backend/README.md)
 - [Frontend controls, Playwright tests and code walkthrough](frontend/README.md)
@@ -35,13 +37,25 @@ Django owns identity and writes attendance to SQLite. Next.js renders the UI. Dj
 - [HTTPS service settings, persistent storage and TURN](ARCHITECTURE.md#deployment-preparation)
 - [Verification record and release checklist](TASKS.md)
 
-The current implementation requires one ASGI worker on one instance. Production needs HTTPS, WebSocket upgrades, persistent SQLite storage and a configured public origin. Browser testing used fake devices on one computer. Cross-network calls and a hosted TURN relay remain unverified. A public deployment has not been verified. A STUN server helps peers find a route. Some networks require a [TURN relay](https://webrtc.org/getting-started/turn-server). Chat has no durable history. Host mute relies on cooperating clients. A removed guest can join again with the link. Losing the session cookie loses hosting rights.
+The current implementation requires one ASGI worker on one instance. Production needs HTTPS, WebSocket upgrades, persistent SQLite storage and a configured public origin. Local Phase 9 tests use synthetic capture devices in Chrome. Real-device cross-network calls on this branch and a hosted TURN relay still need verification. A STUN server helps peers find a route. Some networks require a [TURN relay](https://webrtc.org/getting-started/turn-server). Chat has no durable history. Host mute relies on cooperating clients. A removed guest can join again with the link. Losing the session cookie loses access to meetings hosted as a guest.
+
+## Phase 9 local walkthrough
+
+1. Use **Profile → Save profile** to change your display name, then start a meeting. Join the invitation in a separate browser profile. Allow microphone and camera access on both sides.
+2. Choose **Share** and select a window with moving content. From the second profile, verify that the window and the presenter's live camera move independently and the microphone remains audible. Toggle the camera. Add a third browser mid-share. Test **Stop Share**, share again and use the browser's stop control.
+3. In **View** try Gallery, Speaker, Pin, Unpin and Presentation. Auto switches to Presentation while sharing. In **More → Settings** choose another camera or microphone if available. Try **React** and **Raise Hand**. Check the guest tile and Participants panel on the other browser, then lower the hand. Reactions expire after four seconds.
+4. Exchange chat, leave and rejoin, then have the host remove a guest during that guest's share. Verify that the guest's capture stops. End for everyone and try the invitation again.
+5. Schedule a meeting. Search by title, description, displayed date or ID using **Ctrl+K** or the search icon and Enter. Open **Admin Center** from the header or Profile to edit, start or cancel your schedules and manage active calls. A guest's Admin Center excludes meetings they only attended.
+6. In **Summaries** compare elapsed time, distinct attendees and visits after a rejoin. Samples are labeled. There are no generated minutes or transcripts. Under **My Notes**, create, save, reload, edit and delete a note. Notes stay in local browser storage, grouped by guest or account. They are unencrypted, survive sign-out and do not sync to other devices.
+7. Optionally leave any active rooms, then use **Profile → Sign up**. Use a new username and a unique test password of at least ten characters. Account meetings and guest meetings remain separate. Schedule as the account, sign out and confirm the guest dashboard returns. Sign in on another browser and start the account meeting. Guests can still join without registering. There is no password recovery.
+
+Speaker selection depends on browser audio-level support. You can pin a tile manually. Screen capture and device choices depend on browser permissions and hardware. On a phone, scroll the middle toolbar horizontally. Unsupported services such as billing and recordings display an explanation or remain disabled.
 
 ## Railway dashboard
 
 Use the repository root and a **single Docker service**. The domain is public even if the GitHub repository is private. A previous commit includes a personal Git email. Check the history before making the repository public.
 
-1. Put the reviewed Phase 5 commit on a GitHub branch accessible to Railway. In Railway choose **New Project → Empty Project → Create → Empty Service**. Name the service `workplace`. If the dashboard offers **Deploy from GitHub repo** instead, choose the repository and **Add Variables** or stage configuration before the first usable release.
+1. For a separately approved release, put the reviewed commit on a GitHub branch accessible to Railway. In Railway choose **New Project → Empty Project → Create → Empty Service**. Name the service `workplace`. If the dashboard offers **Deploy from GitHub repo** instead, choose the repository and **Add Variables** or stage configuration before the first usable release.
 2. On the project canvas, right-click → **Volume**, attach it to `workplace`, and enter `/var/data`. Confirm one volume, one region, one replica. Use a new dedicated disk. Railway [mounts it at startup](https://docs.railway.com/volumes). The container initially needs root to assign the directory to UID/GID 10001. Django and Uvicorn then run as that unprivileged user. Back up the volume before future migrations.
 3. In **Settings → Networking → Public Networking → Generate Domain**, copy the hostname. Use automatic port detection. If the UI requires a target port, set `PORT=8080` in Variables and select the same target. Railway handles [TLS and WebSocket upgrades](https://docs.railway.com/networking/public-networking/specs-and-limits). Keep the service behind Railway's public HTTPS edge. Do not add a TCP proxy, other untrusted services on the private network or a second frontend.
 4. In **Variables** enter the values below. Use [the example](deploy/railway.env.example) as a guide. Generate the secret once in your own PowerShell window and seal it in Railway. Keep it stable on redeploy.

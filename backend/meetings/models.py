@@ -1,8 +1,15 @@
 import uuid
 
+from django.conf import settings
 from django.db import models
 from django.db.models import F, Q
 from django.utils import timezone
+
+
+class AccountIdentity(models.Model):
+    """Signed-in visitors have a stable UUID. Guest records are never transferred."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    visitor_uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
 
 
 class Meeting(models.Model):

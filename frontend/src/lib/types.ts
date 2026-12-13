@@ -1,4 +1,5 @@
 export interface Session {
+  username: string | null;
   display_name: string;
   csrf_token: string;
 }
@@ -45,3 +46,8 @@ export interface Schedule {
 }
 
 export type Dashboard = Record<"upcoming" | "overdue" | "active" | "recent", Meeting[]>;
+
+export interface Summary extends Meeting {
+  attendee_count: number;
+  visit_count: number;
+}

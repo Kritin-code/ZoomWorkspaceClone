@@ -17,6 +17,9 @@ from .serializers import (
 
 
 def visitor_id(request):
+    if "guest_visitor" in request.session and not (request.user and request.user.is_authenticated):
+        # Never reuse a signed-in visitor if Django no longer recognizes the account.
+        request.session.flush()
     if "visitor" not in request.session:
         request.session["visitor"] = str(uuid4())
     return UUID(request.session["visitor"])
@@ -38,13 +41,45 @@ def meeting_response(meeting, visitor, status=200):
 
 @method_decorator([never_cache, csrf_protect], name="dispatch")
 class SessionAPI(APIView):
-    """Enforce CSRF even though the visitor has no Django login."""
+    """Enforce CSRF for guests as well as signed-in visitors."""
+
+
+def profile_name(request):
+    if request.user and request.user.is_authenticated:
+        return request.user.first_name or request.user.username
+    return request.session.get("display_name", services.DEFAULT_NAME)
+
+
+def session_info(request):
+    visitor_id(request)
+    return Response({
+        "display_name": profile_name(request), "csrf_token": get_token(request),
+        "username": request.user.username if request.user and request.user.is_authenticated else None,
+    })
 
 
 class Session(SessionAPI):
     def get(self, request):
-        visitor_id(request)
-        return Response({"display_name": services.DEFAULT_NAME, "csrf_token": get_token(request)})
+        return session_info(request)
+
+    def patch(self, request):
+        name = validated(JoinInput, request.data)["display_name"]
+        if request.user and request.user.is_authenticated:
+            request.user.first_name = name
+            request.user.save(update_fields=["first_name"])
+        else:
+            request.session["display_name"] = name
+        return self.get(request)
+
+
+class OwnedMeetings(SessionAPI):
+    def get(self, request):
+        return Response(presentation.dashboard(visitor_id(request), owned=True))
+
+
+class Summaries(SessionAPI):
+    def get(self, request):
+        return Response({"summaries": presentation.summaries(visitor_id(request))})
 
 
 class Health(APIView):
@@ -66,7 +101,7 @@ class Meetings(SessionAPI):
         form = InstantInput if body["kind"] == "instant" else ScheduleInput
         fields = validated(form, {k: v for k, v in body.items() if k != "kind"})
         visitor = visitor_id(request)
-        return meeting_response(services.create_meeting(visitor, fields), visitor, status=201)
+        return meeting_response(services.create_meeting(visitor, fields, profile_name(request)), visitor, status=201)
 
 
 class MeetingDetail(SessionAPI):
@@ -112,7 +147,7 @@ class Action(SessionAPI):
             fields = validated(JoinInput if self.action == "join" else StrictInput, request.data)
 
         if self.action in ("start", "cancel"):
-            meeting = services.change_schedule(public_id, visitor, self.action, fields)
+            meeting = services.change_schedule(public_id, visitor, self.action, fields, profile_name(request))
         else:
             meeting = services.room_action(public_id, visitor, self.action, fields)
         if self.action in ("leave", "heartbeat", "end"):

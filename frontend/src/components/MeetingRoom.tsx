@@ -4,19 +4,21 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import {
-  CalendarDays, Captions, ChevronUp, Ellipsis, Heart, Info, LayoutGrid, Link2, MessageSquare,
+  CalendarDays, Captions, Ellipsis, Hand, Heart, Info, LayoutGrid, Link2, MessageSquare,
   Mic, MicOff, Video, OctagonX, Presentation, Settings, ShieldCheck, SquareArrowUp, Users, VideoOff, X,
 } from "lucide-react";
 import { api, message } from "@/lib/api";
 import { initials } from "@/lib/time";
 import { useRoom } from "@/hooks/useRoom";
-import { useConference, type Person } from "@/hooks/useConference";
-import { ChatPanel, Devices, Tile, status } from "./RoomPanels";
+import { reactions, useConference, type Person } from "@/hooks/useConference";
+import RoomCanvas, { type ViewMode } from "./RoomCanvas";
+import DeviceSettings from "./DeviceSettings";
+import { ChatPanel, Devices, status } from "./RoomPanels";
 import Invitation from "./Invitation";
 import Modal, { Alert } from "./Modal";
 
 type Panel = "Participants" | "Chat" | "Host tools";
-type Popup = "info" | "end" | "media" | "more" | null;
+type Popup = "info" | "end" | "media" | "more" | "react" | "settings" | null;
 
 export default function MeetingRoom() {
   const query = useSearchParams();
@@ -30,6 +32,7 @@ function RoomView({id}: {id: string}) {
   const call = useConference(id, self, live, setTerminal);
   const [removing, setRemoving] = useState<Person>();
   const [popup, setPopup] = useState<Popup>("media");
+  const [view, setView] = useState<ViewMode>("auto");
   const [panels, setPanels] = useState<Panel[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -63,10 +66,12 @@ function RoomView({id}: {id: string}) {
 
   const {meeting} = room;
   const audio = !!call.local?.getAudioTracks()[0]?.enabled;
-  const video = !call.sharing && !!call.local?.getVideoTracks()[0]?.enabled;
+  const video = !!call.local?.getVideoTracks()[0]?.enabled;
   const participants: Person[] = (call.roster || room.participants).map(p =>
-    p.is_self ? {...p, audio, video: video || call.sharing, sharing: call.sharing} : p);
+    p.is_self ? {...p, audio, video, sharing: call.sharing} : p);
   const online = !!call.roster;
+  const hand = !!participants.find(p => p.is_self)?.raised;
+  const presenting = participants.some(p => p.sharing);
   const muteAll = <button disabled={!online || participants.length < 2}
     onClick={() => call.send({type: "mute_all"})}>Mute All</button>;
   function panelButton(panel: Panel, icon: React.ReactNode) {
@@ -79,32 +84,34 @@ function RoomView({id}: {id: string}) {
         <button onClick={() => setPopup("info")} title="Meeting information"><Info size={20}/><b>{meeting.title}</b></button>
         <button onClick={() => setPopup("info")}><Link2 size={18}/>Invite</button>
         {meeting.is_host && <span><ShieldCheck size={21}/>Host</span>}
-        <LayoutGrid size={17}/>
+        <label className="view-choice"><LayoutGrid size={17}/>View
+          <select aria-label="Meeting view" value={view === "presentation" && !presenting ? "auto" : view}
+            onChange={e => setView(e.target.value as ViewMode)}>
+            <option value="auto">Auto ({presenting ? "Presentation" : "Gallery"})</option>
+            <option value="gallery">Gallery</option><option value="speaker">Speaker</option>
+            <option value="presentation" disabled={!presenting}>Presentation</option>
+          </select></label>
       </div>
       {network && <div role="alert" className="network">{network} Reconnecting…</div>}
       {call.reconnecting && <div className="network" role="status">Reconnecting to live audio, video and chat…</div>}
       {call.notice && <div className="network" role="status">{call.notice}
         <button aria-label="Dismiss" onClick={call.dismiss}><X size={16}/></button></div>}
-      <div className="canvas" style={{gridTemplateColumns:`repeat(${Math.ceil(Math.sqrt(participants.length))}, minmax(0,1fr))`}}>
-        {participants.map(p => {
-          const remote = p.connection ? call.remote[p.connection] : undefined;
-          return <Tile key={p.id} person={p} remote={remote} retry={call.reconnect}
-            stream={p.is_self ? call.local : remote?.stream}/>;
-        })}
-      </div>
+      <RoomCanvas people={participants} call={call} view={view}/>
       <div className="toolbar">
         <div className="devices">
           <button onClick={() => call.toggle("audio")} disabled={call.pending} aria-pressed={audio}
             title={audio ? "Mute microphone" : "Turn on microphone"}>
-            <span>{audio ? <Mic/> : <MicOff/>}<ChevronUp size={12}/></span>Audio</button>
-          <button onClick={() => call.toggle("video")} disabled={call.pending || call.sharing || call.choosing} aria-pressed={video}
-            title={call.sharing ? "Stop sharing to use the camera" : video ? "Stop video" : "Start video"}>
-            <span>{video ? <Video/> : <VideoOff/>}<ChevronUp size={12}/></span>Video</button>
+            <span>{audio ? <Mic/> : <MicOff/>}</span>Audio</button>
+          <button onClick={() => call.toggle("video")} disabled={call.pending} aria-pressed={video}
+            title={video ? "Stop video" : "Start video"}>
+            <span>{video ? <Video/> : <VideoOff/>}</span>Video</button>
         </div>
         <div className="tools">
           {panelButton("Participants", <Users/>)}
           {panelButton("Chat", <MessageSquare/>)}
-          <button disabled title="Reactions unavailable"><Heart/>React</button>
+          <button disabled={!online} onClick={() => setPopup("react")}><Heart/>React</button>
+          <button disabled={!online} aria-pressed={hand} onClick={() => call.send({type:"hand", raised: !hand})}>
+            <Hand/>{hand ? "Lower Hand" : "Raise Hand"}</button>
           <button className="share" aria-pressed={call.sharing} disabled={call.choosing || (!call.sharing && call.pending)}
             onClick={call.share}><SquareArrowUp/>{call.sharing ? "Stop Share" : "Share"}</button>
           {meeting.is_host && panelButton("Host tools", <ShieldCheck/>)}
@@ -160,14 +167,19 @@ function RoomView({id}: {id: string}) {
         <Video size={20}/>Use microphone and camera</button>
       <button className="skip-media" onClick={() => setPopup(null)}>Continue without microphone and camera</button>
     </Modal>}
+    {popup === "settings" && <DeviceSettings call={call} close={() => setPopup(null)}/>}
+    {popup === "react" && <Modal title="Reactions" className="dark-dialog react-menu" close={() => setPopup(null)}>
+      <div>{Object.entries(reactions).map(([emoji,label]) => <button aria-label={label} title={label} key={emoji}
+        disabled={!online} onClick={() => {call.send({type:"reaction", emoji}); setPopup(null);}}>{emoji}</button>)}</div>
+    </Modal>}
     {popup === "more" && <Modal title="More" className="dark-dialog more-menu" close={() => setPopup(null)}>
       <div className="extra-tools">
         <button disabled><Captions/>Captions</button>
         <button disabled><LayoutGrid/>Breakout Rooms</button>
         <button disabled><Presentation/>Whiteboards</button>
-        <button disabled><Settings/>Settings</button>
+        <button onClick={() => setPopup("settings")}><Settings/>Settings</button>
         <button disabled><CalendarDays/>Scheduler</button>
-      </div><p>Unavailable in this version</p>
+      </div><p>Dimmed tools are unavailable in this demo.</p>
     </Modal>}
     {popup === "end" && <Modal title={meeting.is_host ? "End meeting" : "Leave meeting"} hiddenTitle
       busy={busy} className="dark-dialog end-menu" close={() => setPopup(null)}>

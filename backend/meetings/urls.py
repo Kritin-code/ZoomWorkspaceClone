@@ -1,11 +1,17 @@
 from django.urls import path
 
 from . import views
+from .accounts import Account
 
 urlpatterns = [
     path("health/", views.Health.as_view()),
     path("session/", views.Session.as_view()),
+    path("account/signup/", Account.as_view(action="signup")),
+    path("account/login/", Account.as_view(action="login")),
+    path("account/logout/", Account.as_view(action="logout")),
     path("meetings/", views.Meetings.as_view()),
+    path("meetings/owned/", views.OwnedMeetings.as_view()),
+    path("meetings/summaries/", views.Summaries.as_view()),
     path("meetings/calendar/", views.Calendar.as_view()),
     path("meetings/resolve/", views.Resolve.as_view()),
     path("meetings/join/", views.Action.as_view(action="join")),
