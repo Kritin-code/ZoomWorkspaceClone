@@ -1,0 +1,122 @@
+/* Home */
+.home { max-width: 750px; width: calc(100% - 56px); margin: auto; padding: clamp(36px, 8vh, 80px) 0 28px; color: #151c2c; }
+.clock { text-align: center; font-size: 20px; color: #6b7583; }
+.clock h1 { color: var(--text); font-size: 50px; line-height: 1.12; margin-bottom: 6px; letter-spacing: -.8px; }
+.quick { display: flex; justify-content: center; gap: 5px; margin: 32px auto 29px; }
+.quick button { width: 140px; display: flex; flex-direction: column; align-items: center; gap: 13px; color: #465464; }
+.quick button > span { display: flex; align-items: center; gap: 5px; }
+.quick button > :first-child { width: 70px; height: 70px; border-radius: 23px; background: #0e72ed; color: white; justify-content: center; }
+.quick button:first-child > :first-child { background: #ff7629; }
+.quick button > :first-child svg { width: 35px; height: 35px; }
+.quick button:nth-child(2) svg { background: #fff; color: #1674ec; width: 31px; height: 31px; border-radius: 8px; padding: 3px; }
+.quick button:first-child > span:first-child svg { transform: scaleY(-1); }
+.quick button:first-child > span:first-child svg path { fill: white; }
+.quick .date-tile { display: grid; position: relative; place-items: center; background: white; color: #0e72ed; border-radius: 7px; height: 32px; width: 32px; padding-top: 5px; font-size: 14px; }
+.date-tile::before, .date-tile::after { content: ""; position: absolute; top: -2px; width: 4px; height: 9px; background: var(--blue); border: 1px solid white; border-radius: 2px; }
+.date-tile::before { left: 6px; }
+.date-tile::after { right: 6px; }
+.quick button:hover > :first-child { filter: brightness(.94); box-shadow: 0 4px 9px #10295726; }
+.quick button:disabled { opacity: .65; }
+.shortcuts { display: grid; grid-template-columns: repeat(3,1fr); gap: 20px; margin-bottom: 20px; }
+.shortcuts button, .meeting-list { border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
+.shortcuts button { display: flex; align-items: center; gap: 15px; height: 70px; padding: 0 20px; font-weight: 600; }
+.shortcuts span { display: grid; place-items: center; height: 40px; width: 40px; border-radius: 11px; background: #f0f6ff; color: #468aff; }
+.shortcuts button:first-child span { color: #ed2141; background: #fff1f2; }
+.shortcuts button:last-child span { background: #f7f2ff; color: #8d69fd; }
+.shortcuts svg { width: 19px; }
+.meeting-list { margin-top: 20px; }
+.list-head { display: flex; align-items: center; gap: 10px; padding: 17px 22px; }
+.list-head svg { color: var(--blue); }
+.list-head h2 { font-size: 18px; }
+.list-head a { margin-left: auto; font-size: 15px; }
+.home a { color: var(--blue); }
+.home a:hover { text-decoration: underline; }
+.meeting-row { border-top: 1px solid #e9edf3; display: flex; align-items: center; padding: 14px 22px; width: 100%; text-align: left; font-size: 16px; }
+.meeting-row:hover { background: #f6f9ff; }
+.row-time, .row-topic { display: grid; gap: 3px; }
+.row-time { flex: 0 0 145px; }
+.row-topic { padding-left: 17px; border-left: 3px solid #438aff; min-width: 0; }
+#recent .row-topic { border-color: #c1ccdb; }
+.row-topic strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-topic span, .row-time small, .disclaimer { color: #687386; font-size: 14px; }
+.row-topic em { background: #f0f3f8; padding: 2px 7px; font-size: 12px; font-style: normal; border-radius: 6px; margin-right: 8px; }
+.row-action { display: flex; align-items: center; margin-left: auto; gap: 10px; font-size: 15px; color: var(--blue); padding-left: 8px; }
+.row-action svg { color: #8691a1; }
+.disclaimer { margin-top: 12px; text-align: center; font-size: 13px; }
+@media (min-height: 856px) and (max-height: 1040px) {
+  .home { padding-top: 7vh; padding-bottom: 12px; }
+  .meeting-row { padding-block: 12px; }
+}
+
+/* Join and Schedule */
+.join-dialog { border-radius: 40px; }
+.join-dialog .modal-body { padding: 40px; }
+.join-dialog h2 { margin-bottom: 27px; }
+.join-dialog input { display: block; margin-top: 5px; width: 100%; height: 50px; }
+.join-dialog .actions { margin-top: 12px; gap: 20px; }
+.schedule-dialog { width: min(735px, calc(100vw - 30px)); border-radius: 38px; }
+.schedule-dialog.large { width: min(960px, calc(100vw - 30px)); }
+.schedule-dialog .modal-body { padding: 0; }
+.schedule-dialog form { height: min(810px, 90dvh); display: flex; flex-direction: column; }
+.schedule-dialog.large form { height: 94dvh; }
+.schedule-top { padding: 24px 28px 8px; display: flex; gap: 15px; justify-content: flex-end; }
+.schedule-scroll { padding: 8px 31px 24px; overflow: auto; scrollbar-width: thin; flex: 1; }
+.schedule-dialog .notice { padding-block: 18px; }
+.schedule-dialog .topic { width: 100%; height: 52px; margin: 36px 0 28px; background: var(--soft); font-size: 20px; font-weight: 600; }
+.time-pair { display: flex; gap: 12px; align-items: center; }
+.time-pair input { flex: 1; padding-inline: 9px; }
+.time-pair input[type=date] { flex: 1.28; }
+.schedule-options { display: flex; gap: 8px; justify-content: space-between; margin: 16px 0 32px; flex-wrap: wrap; align-items: center; }
+.schedule-options select { width: min(310px,100%); }
+.schedule-options input { width: 92px; margin-inline: 6px; }
+.schedule-scroll h3 { margin: 27px 0 13px; }
+.radio-dot { display: inline-block; width: 20px; height: 20px; border: 4px solid var(--blue); border-radius: 100%; }
+.schedule-scroll details { border-top: 1px solid var(--line); margin-top: 24px; padding: 16px 0 0; }
+.schedule-scroll summary { display: flex; align-items: center; gap: 7px; font-weight: 600; margin-bottom: 12px; }
+.schedule-dialog .actions { padding: 12px 30px 23px; margin: 0; border-top: 1px solid #f0f3f6; }
+.schedule-dialog .alert { margin: 6px 25px; }
+@media (max-height: 855px) {
+  .home { padding-top: 25px; }
+  .quick { margin: 21px auto; }
+  .clock h1 { font-size: 44px; }
+  .shortcuts button { height: 57px; }
+  .list-head { padding-block: 12px; }
+  .meeting-row { padding-block: 11px; }
+}
+@media (max-width: 800px) {
+  .shortcuts { gap: 10px; }
+  .shortcuts button { padding: 0 12px; font-size: 15px; gap: 8px; }
+  .shortcuts span { width: 28px; height: 28px; }
+  .time-pair { display: grid; grid-template-columns: 1fr 1fr; }
+  .time-pair input { width: 100%; }
+  .time-pair svg { display: none; }
+  .time-pair input:last-child { grid-area: 2 / 1; }
+}
+@media (max-width: 630px) {
+  .home { width: calc(100% - 28px); padding: 35px 0; }
+  .clock { font-size: 17px; }
+  .clock h1 { font-size: 40px; }
+  .quick { gap: 0; margin: 26px auto; }
+  .quick button { width: 33.33%; font-size: 14px; gap: 9px; }
+  .quick button > :first-child { width: 57px; height: 57px; border-radius: 18px; }
+  .quick button > span:nth-child(2) svg { display: none; }
+  .shortcuts { gap: 6px; }
+  .shortcuts button { flex-direction: column; justify-content: center; font-size: 12px; gap: 3px; height: 65px; border-radius: 14px; }
+  .list-head { padding: 15px 12px; gap: 7px; }
+  .list-head h2 { font-size: 15px; }
+  .list-head a { font-size: 13px; }
+  .meeting-row { padding: 14px 12px; font-size: 14px; }
+  .row-time { flex-basis: 99px; }
+  .row-time small, .row-topic span { font-size: 12px; }
+  .row-topic { padding-left: 10px; }
+  .row-action { font-size: 0; gap: 0; padding: 0; }
+  .join-dialog, .schedule-dialog { border-radius: 23px; }
+  .join-dialog .modal-body { padding: 26px 20px; }
+  .schedule-scroll { padding: 5px 16px 15px; }
+  .schedule-top { padding: 9px 14px 5px; }
+  .schedule-dialog .topic { margin: 18px 0; font-size: 18px; }
+  .notice, .schedule-dialog .notice { font-size: 14px; padding: 10px; gap: 8px; }
+  .schedule-dialog .actions { padding: 10px 18px 16px; }
+  .time-pair { gap: 6px; }
+  .time-pair input { padding: 4px; font-size: 14px; }
+}

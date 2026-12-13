@@ -1,6 +1,6 @@
 # Workplace architecture
 
-Phase 2 implements the Django backend. Browser routes, media and sockets below remain planned. See [local setup and code walkthrough](backend/README.md), [requirements](PRD.md) and [checklist](TASKS.md).
+Phase 3 connects the exported Next.js frontend to the verified Django backend. Media and sockets remain planned. See the [frontend guide](frontend/README.md). See [local setup and code walkthrough](backend/README.md), [requirements](PRD.md) and [checklist](TASKS.md).
 
 ## System shape
 
@@ -8,17 +8,17 @@ Use one repository, one deployed origin and one persistent SQLite database. Next
 
 ```text
 Browser
-  |-- /, /calendar/, /join/, /room/  -> Next.js static export
+  |-- /, /calendar/, /join/, /meeting/  -> Next.js static export
   |-- /api/...                       -> Django REST Framework -> ORM -> SQLite
   |-- /ws/meetings/<id>/ (optional)  -> Django Channels -> room events and signaling
   +-- WebRTC (optional)              <-> another browser, directly or via TURN
 ```
 
-| Proposed location | Responsibility |
+| Location | Responsibility |
 | --- | --- |
 | `frontend/src/app/` | App Router pages, shared Workplace shell and client navigation |
 | `frontend/src/components/` | Shared dialogs and controls, home lists, calendar, schedule form, room toolbar and panels |
-| `frontend/src/lib/` | Typed fetch wrapper, error mapping, invite parsing and time formatting |
+| `frontend/src/lib/` | Typed fetch wrapper, error mapping, API types and time formatting |
 | `frontend/src/hooks/` | Room polling and cleanup, later media and signaling if delivered |
 | `backend/config/` | Settings, URLs, ASGI routing and deployment configuration |
 | `backend/meetings/` | Models, migrations, DRF serializers, thin views, lifecycle functions, tests and seed command |
@@ -32,11 +32,11 @@ Keep form and panel state local. Refetch affected lists after mutations and on r
 | `/` | Home, with Join and Schedule dialogs. New Meeting posts to Django, then navigates to the room. |
 | `/calendar/` | Week selection, event details, Start, Cancel and the shared Schedule dialog. |
 | `/join/?meeting=<id>` | Shareable entry point. Parse ID, check status, collect name and submit Join. Without an ID, show manual entry. |
-| `/room/?meeting=<id>` | Fetch the caller's active visit. Resume it on reload or return to the join/status flow. Never create a participant just by opening this URL. |
+| `/meeting/?id=<id>` | Fetch the caller's active visit. Resume it on reload or return to the join/status flow. Never create a participant just by opening this URL. |
 
 Use a [Next.js static export](https://nextjs.org/docs/app/guides/static-exports) with trailing slashes, client navigation and runtime browser fetches. Query parameters allow new IDs without generating a page per meeting at build time. Read them in a client component behind Suspense. Keep private data out of build artifacts.
 
-Django builds `invite_url` from validated `FRONTEND_ORIGIN` and the public ID at response time. Set the origin to the real frontend in each environment. This avoids stale links in the database. Parse pasted URLs with the URL API, require the expected origin, path and a single meeting parameter, then validate the normalized digits. Never navigate to the pasted URL.
+Django builds `invite_url` from validated `FRONTEND_ORIGIN` and the public ID at response time. Set the origin to the real frontend in each environment. This avoids stale links in the database. The Join form submits pasted references to the resolve endpoint. Django validates the origin, path and single meeting parameter. Only the returned public ID is used to join and navigate to the room.
 
 ## Identity and authorization
 
@@ -81,7 +81,7 @@ The tables are `meetings_meeting`, `meetings_participantvisit` and Django's `dja
 
 Use short atomic writes. Django's [SQLite IMMEDIATE mode](https://docs.djangoproject.com/en/5.2/ref/databases/#transactions-behavior) acquires the write reservation before the service reads the current state. This serializes competing join/end and start/cancel operations. The lock timeout is five seconds. Keep reads outside long transactions. Handle lock timeouts with a retryable response. Recheck eligibility inside each write. Publish events only after commit.
 
-**Polling contract for the future UI.** Poll the room snapshot every 5 seconds while visible and immediately on focus. Send a heartbeat about every 30 seconds. Explicit Leave posts immediately. A failed request shows reconnecting. Treat visits without a heartbeat for 2 minutes as stale. Reconcile stale visits on the next room or dashboard refresh via a CSRF-protected POST and before join. Record expiry at last heartbeat plus grace, even if cleanup runs later. Keep GET read-only. This avoids a job service for the demo. A suspended tab may time out. Test with a controlled clock. Ended responses stop polling, media and any sockets.
+**Room synchronization.** Poll the room snapshot every 5 seconds while visible and immediately on focus. Send a heartbeat about every 30 seconds. Explicit Leave posts immediately. A failed request shows reconnecting. Treat visits without a heartbeat for 2 minutes as stale. The dashboard calls reconcile before loading lists. Heartbeats and joins also reconcile stale visits. Record expiry at last heartbeat plus grace, even if cleanup runs later. Keep GET read-only. This avoids a job service for the demo. A suspended tab may time out. Test with a controlled clock. Ended responses stop polling, media and any sockets.
 
 ## REST contract
 
@@ -118,6 +118,12 @@ All paths below use the `/api/` prefix and trailing slashes. Use JSON objects, `
 
 An error looks like `{"error":{"code":"not_started","message":"Waiting for the host.","fields":{}}}`. Validation returns 400 with field details, forbidden or missing CSRF 403, unknown ID 404, wrong method 405, conflicting state 409, ended/cancelled entry 410, unsupported content type 415, throttling 429 and temporary write contention or exhausted ID retries 503. DRF limits anonymous API traffic to 180 requests per minute per client IP in process memory, excluding health. This is a demo limit. Verify forwarded client addresses and shared network usage during deployment.
 
+## Frontend behavior
+
+The App Router exports `/`, `/calendar/`, `/join/` and `/meeting/`. Route components place query readers behind Suspense. The dashboard uses `?q=` for title or ID search. The join route pre-fills the public ID and requires a display name. Room authorization comes from Django's roster response. Ending the room stops participant polling and shows a terminal message with a route home.
+
+The shared request module caches the session promise in memory and retries bootstrap on the next request after a failure. It never persists credentials in browser storage. Form validation reads both flat and nested field errors. A failed mutation is not replayed automatically. The browser supplies wall time, IANA zone and duration to Django. Temporal computes the end time, handles midnight and produces UTC calendar query bounds. The calendar defaults to a seven-day week to include weekends. Day and workweek views are also available.
+
 ## Optional real-time layer
 
 - Start with a single ASGI process and Django Channels. If added, use `/ws/meetings/<id>/` with session middleware and an explicit [WebSocket origin allowlist](https://channels.readthedocs.io/en/stable/topics/security.html). Authorize the open visit before subscribing. Recheck membership and room state on messages. Close connections on leave, removal or end. Reconnect via REST snapshot. Use in-memory fan-out only on one process.
@@ -127,7 +133,7 @@ An error looks like `{"error":{"code":"not_started","message":"Waiting for the h
 
 ## Deployment preparation
 
-Only local verification has been performed. Use one HTTPS origin, one ASGI worker and persistent storage. Build the Next.js frontend separately, copy only the exported output into the Python runtime and point `FRONTEND_DIST` to it. [WhiteNoise index files](https://whitenoise.readthedocs.io/en/stable/django.html#index-files) serve static routes including `/join/`. A temporary index probe verified nested routing. Verify the actual Next.js export and static assets in Phase 3. Keep the database, repository, environment and references outside this directory.
+Only local verification has been performed. Use one HTTPS origin, one ASGI worker and persistent storage. Build the Next.js frontend separately, copy only the exported output into the Python runtime and point `FRONTEND_DIST` to it. [WhiteNoise index files](https://whitenoise.readthedocs.io/en/stable/django.html#index-files) serve static routes including `/join/`. The browser test serves the actual export with WhiteNoise on Uvicorn. The first real build exposed a missing Django static prefix during hashed asset detection. Setting `STATIC_URL="/static/"` separates Django files from Next assets under `/_next/`. The REST contract did not change. Django can emit an ASGI warning about buffering synchronous static file responses. Verify static delivery and memory usage on the chosen host. Keep the database, repository, environment and references outside this directory.
 
 | Environment variable | Local default | Production requirement |
 | --- | --- | --- |
@@ -138,7 +144,7 @@ Only local verification has been performed. Use one HTTPS origin, one ASGI worke
 | `SQLITE_PATH` | `backend/db.sqlite3` | Absolute runtime path on a persistent mount such as `/var/data/db.sqlite3` |
 | `FRONTEND_DIST` | Unset for API only | Exported UI directory such as `/app/frontend/out` |
 | `HSTS_INCLUDE_SUBDOMAINS` and `HSTS_PRELOAD` | Off | Optional `1` flags after domain checks below |
-| `NEXT_PUBLIC_API_BASE` (future frontend) | `http://localhost:8000/api/` | Relative `/api/` |
+| `NEXT_PUBLIC_API_BASE` (frontend build) | `http://localhost:8000/api/` | Relative `/api/` |
 | `NEXT_PUBLIC_WS_BASE` (future sockets) | `ws://localhost:8000/ws/` | Same public host with `wss` |
 
 1. Build with Python 3.13.2 and `pip install -r backend/requirements.txt`. Run migrations and optional initial seed **after** mounting the volume. Production startup requires an explicit absolute database path with an existing writable parent. Confirm the host actually attached persistent storage. A writable directory alone cannot prove durability. Back up SQLite before migration. Check a new user meeting survives restart and redeploy. [Render persistent disks](https://render.com/docs/disks) are one candidate. Verify costs, disk availability and account access first.

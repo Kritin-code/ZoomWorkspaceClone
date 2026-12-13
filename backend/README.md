@@ -1,6 +1,6 @@
 # Workplace meeting API
 
-Unofficial educational Zoom Workplace clone. Phase 2 provides the Django API only. There is no browser meeting UI yet. All PowerShell examples start at the repository root on Windows with Python 3.13.2.
+Unofficial educational Zoom Workplace clone. For the Phase 3 browser interface see the [frontend guide](../frontend/README.md). All PowerShell examples start at the repository root on Windows with Python 3.13.2.
 
 ## Run locally
 
@@ -14,7 +14,7 @@ The existing checkout already has a virtual environment. On a fresh checkout fir
 .\.venv\Scripts\python.exe backend\manage.py runserver localhost:8000
 ```
 
-Open [health](http://localhost:8000/api/health/) or [dashboard JSON](http://localhost:8000/api/meetings/). A 404 at the site root is expected until the frontend is connected. Stop the development server with Ctrl+C.
+Open [health](http://localhost:8000/api/health/) or [dashboard JSON](http://localhost:8000/api/meetings/). A 404 at the site root is expected when running the API without FRONTEND_DIST. Stop the development server with Ctrl+C.
 
 The seed command refreshes two future meetings and two ended meetings with six fictional attendance records. It preserves the generated IDs and all user meetings. Running it again moves the sample dates relative to now. A fresh checkout needs migrations before seeding. Commit migration files and keep the local database private.
 
@@ -33,7 +33,7 @@ Invoke-RestMethod "$api/meetings/$id/end/" -Method Post -WebSession $hostCookies
 Invoke-RestMethod "$api/meetings/" -WebSession $hostCookies
 ```
 
-Finish within two minutes or renew the visit with the heartbeat endpoint. Invitations use `http://localhost:3000` by default. The frontend route will be built in Phase 3. For now, paste the invitation into the JSON request for `POST /api/meetings/resolve/` or `POST /api/meetings/join/`. See the [API contract](../ARCHITECTURE.md#rest-contract).
+Finish within two minutes or renew the visit with the heartbeat endpoint. Invitations use `http://localhost:3000` by default. Open the invitation in an independent browser profile with the frontend running, or paste it into the JSON request for `POST /api/meetings/resolve/` or `POST /api/meetings/join/`. See the [API contract](../ARCHITECTURE.md#rest-contract).
 
 ## Verify changes
 

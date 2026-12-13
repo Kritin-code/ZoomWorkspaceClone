@@ -86,6 +86,8 @@ DATABASES = {
     }
 }
 
+# Keep Django's static prefix separate from Next's exported /_next/ assets.
+STATIC_URL = "/static/"
 if os.getenv("FRONTEND_DIST"):
     dist = Path(os.environ["FRONTEND_DIST"]).resolve()
     if (

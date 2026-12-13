@@ -21,6 +21,11 @@ node_modules/
 out/
 dist/
 coverage/
+*.tsbuildinfo
+next-env.d.ts
+# Next dev generates this local guide. Project instructions live at the root.
+frontend/AGENTS.md
+artifacts/
 
 # Environment variables
 .env

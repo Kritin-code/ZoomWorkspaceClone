@@ -1,0 +1,57 @@
+.calendar { height: 100%; display: flex; flex-direction: column; }
+.calendar > .notice { margin: 10px; background: #fafcff; }
+.calendar-main { display: flex; min-height: 0; flex: 1; }
+.calendar-side { width: clamp(266px, 19vw, 350px); padding: 20px 16px; overflow: auto; scrollbar-width: thin; }
+.add-meeting { display: flex; width: 100%; align-items: center; gap: 7px; color: var(--blue); margin-bottom: 25px; }
+.add-meeting span { margin-left: auto; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: white; background: #407dff; box-shadow: 0 4px 10px #2455b620; }
+.add-meeting:hover span { background: var(--blue); }
+.mini { display: grid; grid-template-columns: repeat(7,1fr); gap: 9px 0; text-align: center; align-items: center; margin-top: 14px; font-size: 16px; }
+.mini button { justify-self: center; width: min(100%,40px); aspect-ratio: 1; border-radius: 100%; }
+.mini span { color: #647080; font-size: 14px; margin-bottom: 10px; }
+.mini .outside { color: #9ca4b2; }
+.mini button:hover, .mini [aria-pressed=true] { background: #edf4ff; color: var(--blue); }
+.mini [aria-current] { border: 1px solid #a3c9ff; color: var(--blue); }
+.owner { display: flex; align-items: center; gap: 10px; margin: 50px 8px 20px; font-size: 16px; }
+.owner b { color: white; background: var(--blue); display: grid; place-items: center; border-radius: 50%; width: 30px; height: 30px; font-size: 12px; }
+.owner .radio-dot { outline: 1px solid var(--blue); border: 2px solid white; background: var(--blue); width: 17px; height: 17px; }
+.calendar select { font-size: 15px; border: 0; padding-inline: 10px; max-width: 100%; }
+.calendar-side select { width: 100%; color: var(--dim); }
+.week { position: relative; border-left: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.week-nav { display: flex; gap: 14px; padding: 20px 28px; align-items: center; }
+.week-nav h1 { font-size: 24px; font-weight: 500; color: #4c5663; }
+.week-nav select { font-size: 17px; }
+.week-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
+.days, .hours { display: grid; width: 100%; min-width: min-content; }
+.days { position: sticky; top: 0; z-index: 1; background: white; }
+.days > * { min-height: 50px; border: 1px solid var(--line); border-right: none; font-size: 16px; }
+.days button:hover { background: #f7faff; }
+.days b { color: #76818d; margin-left: 5px; }
+.days [aria-current] { background: #eff6ff; color: var(--blue); }
+.days [aria-current] b { color: white; display: inline-grid; place-items: center; background: var(--blue); width: 28px; height: 28px; border-radius: 50%; }
+.zone-offset { display: grid; place-items: center; color: #7b8490; font-size: 12px; border-left: none; }
+.hours > :first-child, .zone-offset { position: sticky; left: 0; background: white; z-index: 1; }
+.hour-label { height: 80px; color: #697481; font-size: 13px; text-align: center; }
+.hour-label span { position: relative; top: -10px; }
+.day-column { position: relative; height: 1920px; border-left: 1px solid var(--line); background: repeating-linear-gradient(white 0 79px, var(--line) 79px 80px); }
+.event { position: absolute; display: flex; flex-direction: column; background: #e4efff; color: #134c9a; border: 1px solid white; border-left: 4px solid #1776f4; border-radius: 7px; padding: 2px 6px; font-size: 13px; line-height: 16px; text-align: left; overflow: hidden; }
+.event:hover { background: #cde2ff; }
+.event > * { flex-shrink: 0; max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.empty-week { position: absolute; bottom: 22px; align-self: center; color: var(--dim); background: var(--soft); padding: 7px 16px; font-size: 14px; border-radius: 15px; }
+.mobile-zone, .mobile-add { display: none; }
+@media (max-width: 1150px) {
+  .calendar-side { display: none; }
+  .mobile-add { display: inline-flex; }
+  .mobile-zone { display: block; padding-left: 10px; }
+  .week-nav { padding: 12px 16px 0; gap: 6px; }
+}
+@media (max-width: 720px) {
+  .calendar > .notice { display: none; }
+  .week-nav { flex-wrap: wrap; padding-inline: 8px; gap: 3px; }
+  .week-nav h1 { order: -1; width: 100%; font-size: 20px; padding: 0 8px 8px; }
+  .week-nav .btn, .week-nav select { padding-inline: 8px; font-size: 14px; }
+  .week-nav .icon { width: 28px; }
+  .week-nav select { max-width: 95px; }
+  .days > * { min-height: 40px; font-size: 14px; }
+  .days, .hours { min-width: min-content; }
+  .empty-week { text-align: center; }
+}

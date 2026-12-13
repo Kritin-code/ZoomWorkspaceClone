@@ -1,6 +1,6 @@
 # Implementation checklist
 
-**Current status** — Phase 2 backend complete on 13 December 2026. Phase 3 awaits approval. [PRD.md](PRD.md) defines acceptance. [ARCHITECTURE.md](ARCHITECTURE.md) documents implemented contracts and future integration. [Backend guide](backend/README.md) covers local setup and code structure.
+**Current status** — Phase 3 frontend and integration verified locally on 13 December 2026. Submission target 4:30 PM IST, deadline 5 PM IST. See [frontend setup](frontend/README.md), [backend setup](backend/README.md), [PRD](PRD.md) and [architecture](ARCHITECTURE.md). Public release and optional real-time work remain pending.
 
 ## Phase 1 inspection
 
@@ -19,11 +19,21 @@
 - [x] Ran Django checks and migration drift detection. All 32 tests passed on a fresh test database. Test discovery works from the repository root with `python backend/manage.py test` using the virtual environment.
 - [x] Started local Uvicorn against a temporary on-disk SQLite file, served a nested static probe, created a real schedule over HTTP with CSRF, restarted the process and verified the same meeting and host session. Concurrent start/cancel returned one success and one 409. The temporary service was stopped.
 - [x] Simulated production HTTPS requests and checked secure cookies, redirects and CSRF. The default production profile has two deployment warnings for HSTS subdomains and preload. With both optional flags enabled for a test domain, `check --deploy --fail-level WARNING` passed. Decide the actual HSTS policy with the hosting domain.
-- [ ] Phase 3 approval, frontend scaffold and real exported UI verification. No hosting, deployment or public push in Phase 2.
+- [x] Phase 3 approved after separate live HTTP acceptance with host and guest sessions.
+
+## Phase 3 verification
+
+- [x] Used all 18 reference images to guide layout. Captured desktop, laptop, tablet and phone views in the Git-ignored `artifacts/phase3/` directory. The dashboard uses the promotion area for meeting lists. Calendar defaults to seven days to include weekend events. Unsupported controls are labeled or disabled.
+- [x] Exported all four routes, verified linked JS and CSS assets and checked that no exported script contains the development API URL. Fixed the missing Django `STATIC_URL` exposed by WhiteNoise processing the hashed export. No API or schema changes.
+- [x] Ran `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd run build` and `npm.cmd run test:browser` successfully. Django system check and all 32 tests passed with the static prefix fix.
+- [x] Verified the real Next dev server on localhost:3000 with Django on localhost:8000. Observed a single session bootstrap, authenticated-by-cookie dashboard requests and readable validation for malformed meeting input.
+- [x] Verified the real exported UI on isolated local Django/Uvicorn with independent Chrome profiles. Covered dashboard search, real database creation, copy, join, leave and rejoin, roster, host end, guest waiting, closed links, scheduling, editing, timezone switching, navigation, refresh, cancellation and offline recovery. The test uses temporary SQLite data.
+- [ ] Before deployment, verify production HTTPS, real domain invite links and persistent storage on the chosen host. Check the ASGI static response buffering warning on the hosting platform.
+- [ ] Wait for approval before WebRTC, screen sharing, chat delivery, advanced real-time features or deployment.
 
 ## One-day budget
 
-The brief gives one day **from receipt**. Confirm the actual cutoff and time remaining before starting. This estimate assumes 12 focused hours available after approval. It is a tight budget, with no guaranteed bonus time. Reserve the last 3 hours for verification, release and documentation. If the remaining time is shorter, remove bonuses first, reuse components and flag any P0 gaps explicitly.
+The brief gives one day **from receipt**. The user confirmed the cutoff above. This estimate assumes 12 focused hours available after approval. It is a tight budget, with no guaranteed bonus time. Reserve the last 3 hours for verification, release and documentation. If the remaining time is shorter, remove bonuses first, reuse components and flag any P0 gaps explicitly.
 
 | Elapsed work time | Priority and milestone | Exit check |
 | --- | --- | --- |
@@ -44,7 +54,8 @@ The brief gives one day **from receipt**. Confirm the actual cutoff and time rem
 
 - [ ] Establish the remaining time, GitHub publishing access, repository destination, hosting account, budget and persistent disk availability. Resolve any cost or access issue early. Keep the existing empty directory intact.
 - [x] Create `backend/` with pinned dependencies, example configuration, Django settings, DRF, SQLite, sessions, CSRF, local CORS and health endpoint.
-- [ ] Create `frontend/`, lock frontend packages and define lint, type-check and build scripts. Test static export paths and exclude private material from deployment builds.
+- [x] Create `frontend/`, lock frontend packages, define lint, type-check and build scripts and test static export paths.
+- [ ] Exclude private material from any deployment build context.
 
 ### 2. Database and backend
 
@@ -60,27 +71,28 @@ The brief gives one day **from receipt**. Confirm the actual cutoff and time rem
 
 ### 4–5. Workplace UI and integration
 
-- [ ] Build the shared header, rail, clock, action tiles, meeting lists and calendar. Reuse a dialog and form controls for Join and Schedule. Match the screenshot inventory, including scroll, focus and disabled states.
-- [ ] Connect client requests with session cookies and CSRF. Handle stale responses, pending submissions, inline errors, empty lists and retries. Read all meeting data from Django.
-- [ ] Test invite copying, pasted links, direct link refresh, ID entry, name prompts, scheduled start/cancel, history refresh, timezone changes and weekend events.
+- [x] Build the shared header, rail, clock, action tiles, meeting lists and calendar. Reuse a dialog and form controls for Join and Schedule. Match the screenshot inventory, including scroll, focus and disabled states.
+- [x] Connect client requests with session cookies and CSRF. Handle stale responses, pending submissions, inline errors, empty lists and retries. Read all meeting data from Django.
+- [x] Test invite copying, pasted links, direct invitation entry, ID validation, display names, scheduled start/cancel, history refresh, timezone changes and weekend events.
 
 ### 6. Room
 
-- [ ] Build the canvas, labels, meeting information, permission choice, toolbar, resizable content area, stacked Participants/Chat/Host tools panels, More menu and end confirmation. Disable unsupported operations with clear explanations.
-- [ ] Wire roster updates, disconnect handling, leave, end for all, cleanup and return navigation. Demonstrate the entire P0 flow without media permissions before starting any P1 work.
+- [x] Build the canvas, labels, meeting information, media availability dialog, toolbar, resizable content area, stacked Participants/Chat/Host tools panels, More menu and end confirmation. Disable unsupported operations with clear explanations.
+- [x] Wire roster updates, disconnect handling, leave, end for all, cleanup and return navigation. Demonstrate the entire P0 flow without media permissions before starting any P1 work.
 
 ### 7. P1 only if P0 works and release time is protected
 
-- [ ] Refine tablet/mobile layouts. Add local camera/mic with explicit consent, track toggles, denial handling and cleanup.
+- [x] Refine tablet and mobile layouts.
+- [ ] Add local camera/mic with explicit consent, track toggles, denial handling and cleanup.
 - [ ] Add session-authorized Channels presence and group chat. Test invalid origins, cross-room isolation, membership revocation, reconnect and polling fallback.
 - [ ] Add WebRTC signaling, two-peer audio/video and screen sharing. Test across networks and document relay coverage. Never equate a local preview with a connected call.
 - [ ] If time remains, add host mute-all and removal, then lock and waiting-room admission. Verify guest denial, effective enforcement and recovery. Defer authentication.
 
 ### 8. Release checks
 
-- [ ] Run frontend lint, TypeScript, production build and any implemented frontend tests. Repeat backend checks. Confirm exported routes and assets load directly. Compare every required state against local references at desktop size and check smaller viewports.
-- [ ] **Two-browser rehearsal** — A schedules and copies an invite. B sees waiting status. A starts. B joins by link, leaves and rejoins by ID. B cannot end the room. A ends for all. Both see the terminal state and one history entry. Refresh and reject the old link.
-- [ ] **Second rehearsal** — Create an instant meeting, verify direct host entry, join without devices, test invalid input and a dropped connection, then leave. Create and cancel a separate schedule. Verify the calendar and dashboard after reload.
+- [x] Run frontend lint, TypeScript, production build and any implemented frontend tests. Repeat backend checks. Confirm exported routes and assets load directly. Compare every required state against local references at desktop size and check smaller viewports.
+- [x] **Two-browser rehearsal** — A schedules and copies an invite. B sees waiting status. A starts. B joins via an invitation, leaves and rejoins by pasting the link. The API audit also covers ID entry. B cannot end the room. A ends for all. Both see the terminal state and one history entry. Refresh and reject the old link.
+- [x] **Second rehearsal** — Create an instant meeting, verify direct host entry, join without devices, test invalid input, leave and end. Test an offline creation attempt and recovery. Create and cancel a separate schedule. Verify the calendar and dashboard after reload.
 - [ ] Make focused commits as milestones pass. Inspect staged paths, history, author metadata and build contents for sensitive information before making anything public.
 
 ### 9–10. Deployment and handoff
@@ -95,10 +107,10 @@ The brief gives one day **from receipt**. Confirm the actual cutoff and time rem
 
 | Risk | Trigger and response |
 | --- | --- |
-| One-day cutoff | Receipt time is unknown. If P0 slips, stop bonuses, retain the release window and report unfinished requirements. |
+| One-day cutoff | Submission is due at 5 PM IST. If P0 slips, stop bonuses, retain the release window and report unfinished requirements. |
 | Public deployment | No remote configured. Account access, costs and persistent hosting remain unverified. Establish a viable host during setup. Ephemeral storage fails the requirement. |
 | Host impersonation or loss | Never derive ownership from a default profile or submitted name. Test hostile role claims and separate sessions. Explain cookie loss and shared-tab behavior. |
 | SQLite contention or loss | Keep one instance and short writes, test concurrent transitions and verify real records after redeploy. Back up before migrations. |
-| Wrong time or stale roster | Install timezone data, test zone boundaries and simulate suspended tabs. Document the heartbeat grace period. |
+| Wrong time or stale roster | Timezone data installed. Verify suspended-tab behavior on release devices. Document the heartbeat grace period. |
 | Media and network restrictions | Treat missing devices, denied permissions and blocked peer connections as expected outcomes. Preserve the core flow, test relay availability and disclose limitations. |
 | Visual drift or private material | Use the PRD inventory, compare app-only viewports, keep samples fictional and review every published file. |
