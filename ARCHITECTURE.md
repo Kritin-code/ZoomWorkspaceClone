@@ -1,6 +1,6 @@
 # Workplace architecture
 
-Phase 3 connects the exported Next.js frontend to the verified Django backend. Media and sockets remain planned. See the [frontend guide](frontend/README.md). See [local setup and code walkthrough](backend/README.md), [requirements](PRD.md) and [checklist](TASKS.md).
+The exported Next.js frontend uses Django for HTTP and WebSocket signaling. WebRTC carries live media. Phase 5 prepares one Railway service. Public verification is pending. See the [frontend guide](frontend/README.md). See [local setup and code walkthrough](backend/README.md), [requirements](PRD.md) and [checklist](TASKS.md).
 
 ## System shape
 
@@ -10,8 +10,8 @@ Use one repository, one deployed origin and one persistent SQLite database. Next
 Browser
   |-- /, /calendar/, /join/, /meeting/  -> Next.js static export
   |-- /api/...                       -> Django REST Framework -> ORM -> SQLite
-  |-- /ws/meetings/<id>/ (optional)  -> Django Channels -> room events and signaling
-  +-- WebRTC (optional)              <-> another browser, directly or via TURN
+  |-- /ws/meetings/<id>/             -> Django Channels -> room events and signaling
+  +-- WebRTC                         <-> another browser, directly or via TURN
 ```
 
 | Location | Responsibility |
@@ -19,7 +19,7 @@ Browser
 | `frontend/src/app/` | App Router pages, shared Workplace shell and client navigation |
 | `frontend/src/components/` | Shared dialogs and controls, home lists, calendar, schedule form, room toolbar and panels |
 | `frontend/src/lib/` | Typed fetch wrapper, error mapping, API types and time formatting |
-| `frontend/src/hooks/` | Room polling and cleanup, later media and signaling if delivered |
+| `frontend/src/hooks/` | Attendance, polling fallback, media, signaling and cleanup |
 | `backend/config/` | Settings, URLs, ASGI routing and deployment configuration |
 | `backend/meetings/` | Models, migrations, DRF serializers, thin views, lifecycle functions, tests and seed command |
 
@@ -81,7 +81,7 @@ The tables are `meetings_meeting`, `meetings_participantvisit` and Django's `dja
 
 Use short atomic writes. Django's [SQLite IMMEDIATE mode](https://docs.djangoproject.com/en/5.2/ref/databases/#transactions-behavior) acquires the write reservation before the service reads the current state. This serializes competing join/end and start/cancel operations. The lock timeout is five seconds. Keep reads outside long transactions. Handle lock timeouts with a retryable response. Recheck eligibility inside each write. Publish events only after commit.
 
-**Room synchronization.** Poll the room snapshot every 5 seconds while visible and immediately on focus. Send a heartbeat about every 30 seconds. Explicit Leave posts immediately. A failed request shows reconnecting. Treat visits without a heartbeat for 2 minutes as stale. The dashboard calls reconcile before loading lists. Heartbeats and joins also reconcile stale visits. Record expiry at last heartbeat plus grace, even if cleanup runs later. Keep GET read-only. This avoids a job service for the demo. A suspended tab may time out. Test with a controlled clock. Ended responses stop polling, media and any sockets.
+**Room synchronization.** Fetch a room snapshot on entry. While a live socket roster is available, skip REST refreshes. Otherwise refresh every 5 seconds while visible and on focus. Send a heartbeat about every 30 seconds. Explicit Leave posts immediately. A failed request shows reconnecting. Treat visits without a heartbeat for 2 minutes as stale. The dashboard calls reconcile before loading lists. Heartbeats and joins also reconcile stale visits. Record expiry at last heartbeat plus grace, even if cleanup runs later. Keep GET read-only. This avoids a job service for the demo. A suspended tab may time out. Test with a controlled clock. Ended responses stop polling, media and any sockets.
 
 ## REST contract
 
@@ -124,30 +124,24 @@ The App Router exports `/`, `/calendar/`, `/join/` and `/meeting/`. Route compon
 
 The shared request module caches the session promise in memory and retries bootstrap on the next request after a failure. It never persists credentials in browser storage. Form validation reads both flat and nested field errors. A failed mutation is not replayed automatically. The browser supplies wall time, IANA zone and duration to Django. Temporal computes the end time, handles midnight and produces UTC calendar query bounds. The calendar defaults to a seven-day week to include weekends. Day and workweek views are also available.
 
-## Optional real-time layer
+## Real-time layer
 
-- Start with a single ASGI process and Django Channels. If added, use `/ws/meetings/<id>/` with session middleware and an explicit [WebSocket origin allowlist](https://channels.readthedocs.io/en/stable/topics/security.html). Authorize the open visit before subscribing. Recheck membership and room state on messages. Close connections on leave, removal or end. Reconnect via REST snapshot. Use in-memory fan-out only on one process.
-- Broadcast presence changes and bounded plain-text group chat within a meeting. Derive the sender from the socket. Treat chat as ephemeral and label it accordingly. Keep lifecycle writes in the existing REST service. Optional moderation must have server checks and cross-session tests.
-- Ask for devices only after user action in a [secure browser context](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia#privacy_and_security). Stop tracks on exit. For a small room use one peer connection per remote visit. Relay targeted offers, answers and ICE candidates only to current peers in that room. Media flows outside Django. Screen sharing replaces the outgoing video track until stopped.
-- Test on different networks. STUN alone may fail behind restrictive networks. A [TURN relay](https://webrtc.org/getting-started/turn-server) may be required. Use short-lived credentials if provided. Never commit relay secrets. If connectivity fails, show the failure and retain roster, leave and end controls. Document tested limits.
+1. HTTP creation, start or join registers a ParticipantVisit. `useRoom.ts` checks membership and keeps the 30-second heartbeat running. A lost socket alone leaves the two-minute grace period intact.
+2. `config/asgi.py` routes HTTP to Django and `/ws/meetings/<id>/` to Channels. It requires a single exact Origin, WSS in production and a session cookie. The consumer looks up the unexpired session and current visit on connection and again on sends, deliveries and periodic checks. Each open visit has one socket. A second tab replaces the first.
+3. `hello` includes a fresh connection ID and ICE configuration. `roster` includes the active attendance list with per-recipient self/host flags, connected IDs and media state. Joins, leaves, removal and end publish updates after the database transaction commits. An offline participant stays in attendance until leave or expiry.
+4. `mesh.ts` creates a peer connection per pair. The smaller connection ID sends the offer. The other answers. Only the intended connection in the same meeting receives SDP and ICE. Each peer serializes operations and buffers candidates until the remote description is ready. Two senders allow later device activation without competing offers.
+5. `useConference.ts` requests devices after consent. A muted preview prevents local feedback. Screen sharing replaces outgoing camera video and restores its previous state on stop. Termination releases tracks and connections. Reconnecting creates new connection IDs and renegotiates. Django stores no media.
+6. Chat messages are plain text limited to 1,000 UTF-16 units. The server supplies name, sender and time. Clients retain up to 200 messages in memory. There is no replay after reload. Malformed frames, impersonation and guest moderation attempts are rejected.
+7. Only the owner with a current visit can issue `mute_all` or `remove`. Mute disables guest microphone tracks in cooperating clients. A guest can unmute, and a modified peer client could ignore the command. Hosts cannot turn on a guest microphone. Removal closes a visit and revokes its socket. An invited visitor can rejoin under a fresh visit ID. End-for-all closes every visit permanently for that meeting.
+
+Each browser sends to every other peer. A room of N connected browsers has N(N−1)/2 peer connections. The tested size is three local browser contexts. Direct connectivity can fail across firewalls or restrictive NAT. A [TURN relay](https://webrtc.org/getting-started/turn-server) can provide an alternate route. No hosted TURN relay was tested. Only supply limited, short-lived client credentials because authorized participants receive them over the socket. Keep relay master keys out of this app.
 
 ## Deployment preparation
 
-Only local verification has been performed. Use one HTTPS origin, one ASGI worker and persistent storage. Build the Next.js frontend separately, copy only the exported output into the Python runtime and point `FRONTEND_DIST` to it. [WhiteNoise index files](https://whitenoise.readthedocs.io/en/stable/django.html#index-files) serve static routes including `/join/`. The browser test serves the actual export with WhiteNoise on Uvicorn. The first real build exposed a missing Django static prefix during hashed asset detection. Setting `STATIC_URL="/static/"` separates Django files from Next assets under `/_next/`. The REST contract did not change. Django can emit an ASGI warning about buffering synchronous static file responses. Verify static delivery and memory usage on the chosen host. Keep the database, repository, environment and references outside this directory.
+Follow the [Railway runbook](README.md#railway-dashboard) for the release sequence. The Docker build uses Node 24 with `npm ci`, then copies only the exported frontend into Python 3.13 with pinned packages. `.dockerignore` admits only required source and build inputs. WhiteNoise serves the export, including directory indexes. Its synchronous static response buffering warning under ASGI remains a memory consideration on the host.
 
-| Environment variable | Local default | Production requirement |
-| --- | --- | --- |
-| `DJANGO_ENV` | `development` | `production` |
-| `DJANGO_DEBUG` | Off, `1` enables local debugging | Always off |
-| `DJANGO_SECRET_KEY` | Random ignored `backend/.django-secret` | Stable, randomly generated secret of at least 50 characters in host secret storage |
-| `FRONTEND_ORIGIN` | `http://localhost:3000` | Exact public HTTPS origin without trailing slash. Sets allowed host, trusted origin and invitation links. |
-| `SQLITE_PATH` | `backend/db.sqlite3` | Absolute runtime path on a persistent mount such as `/var/data/db.sqlite3` |
-| `FRONTEND_DIST` | Unset for API only | Exported UI directory such as `/app/frontend/out` |
-| `HSTS_INCLUDE_SUBDOMAINS` and `HSTS_PRELOAD` | Off | Optional `1` flags after domain checks below |
-| `NEXT_PUBLIC_API_BASE` (frontend build) | `http://localhost:8000/api/` | Relative `/api/` |
-| `NEXT_PUBLIC_WS_BASE` (future sockets) | `ws://localhost:8000/ws/` | Same public host with `wss` |
+The `backend/start.py` entrypoint checks the port and mounted SQLite directory, drops Linux root privileges for the dedicated volume, runs migrations, optionally creates missing demo rows and starts Uvicorn with one worker. Failure before startup stops the release. [Railway volumes](https://docs.railway.com/volumes) attach at runtime. Leave pre-deploy blank. The single volume, Channels in-memory layer and in-process peer registry require one replica in one region. Plan brief downtime during releases. Back up the disk before migrations. Meetings, sessions and visits persist. Socket state and chat history do not.
 
-1. Build with Python 3.13.2 and `pip install -r backend/requirements.txt`. Run migrations and optional initial seed **after** mounting the volume. Production startup requires an explicit absolute database path with an existing writable parent. Confirm the host actually attached persistent storage. A writable directory alone cannot prove durability. Back up SQLite before migration. Check a new user meeting survives restart and redeploy. [Render persistent disks](https://render.com/docs/disks) are one candidate. Verify costs, disk availability and account access first.
-2. From `backend/` run `python -m uvicorn config.asgi:application --host 0.0.0.0 --port <PORT> --workers 1 --proxy-headers --forwarded-allow-ips <trusted-proxy-IPs> --no-access-log`. Replace placeholders with the assigned port and the TLS proxy's exact addresses. Configure the proxy to strip untrusted forwarded headers and pass the original host and HTTPS scheme. Restrict backend ingress to the proxy. Review [Uvicorn settings](https://www.uvicorn.org/settings/). Check `/api/health/` over HTTPS.
-3. Production enforces HTTPS redirects, Secure cookies, same-origin API access and one-hour HSTS. Local CORS allows credentials from the exact development frontend. Django's deployment check warns about subdomains and preload by default. Enable subdomains only after confirming HTTPS everywhere. The optional preload flag also requires subdomains and increases HSTS to a year. Review [Django HSTS guidance](https://docs.djangoproject.com/en/5.2/ref/middleware/#http-strict-transport-security) before opting in. No domain has been enrolled.
-4. For later sockets, add Channels and a WebSocket transport for Uvicorn, route `/ws/` separately in ASGI, enable proxy upgrades, set idle timeouts and validate session membership and exact origin. The current ASGI service handles HTTP only. No public host, WebSocket server, TURN service or deployment has been configured.
+The public path is Railway HTTPS → `config/railway.py` → `config/asgi.py`. The [Railway edge](https://docs.railway.com/networking/public-networking/specs-and-limits) supplies HTTPS metadata and handles WebSocket upgrades. Use the Railway public domain only, with no TCP proxy or untrusted private callers. The adapter checks Host and a single HTTPS scheme header, translates it to HTTPS/WSS, and uses a valid X-Real-IP for client throttling. Uvicorn proxy processing is off. Forwarded host and forwarded-for chains cannot choose the host or caller IP. The separate [probe host](https://docs.railway.com/deployments/healthchecks) may only GET or HEAD `/api/health/`. The view queries SQLite. Health checks gate deployment and do not replace uptime monitoring.
+
+The ordinary `config.asgi:application` remains available for development and direct TLS tests. Only the Railway container uses the edge adapter. The static build derives WebSocket URLs from the API origin, switches to WSS over HTTPS and defaults to same-origin `/api/`. Production uses Secure cookies, CSRF validation, no cross-origin API access, HTTPS and one-hour HSTS. Django's deployment check reports W005 and W021. Keep HSTS subdomains and preload off until the domain policy is verified. No public host or paid service has been provisioned.

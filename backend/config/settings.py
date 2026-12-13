@@ -39,6 +39,14 @@ if (
 ):
     raise ImproperlyConfigured("Set FRONTEND_ORIGIN to an origin without a trailing slash.")
 ALLOWED_HOSTS = [origin.hostname] if PRODUCTION else ["localhost", "127.0.0.1", "[::1]"]
+RAILWAY_HEALTHCHECK_HOST = os.getenv("RAILWAY_HEALTHCHECK_HOST", "").lower()
+if PRODUCTION and RAILWAY_HEALTHCHECK_HOST:
+    if not RAILWAY_HEALTHCHECK_HOST.replace("-", "").replace(".", "").isalnum() or (
+        RAILWAY_HEALTHCHECK_HOST.startswith(".") or RAILWAY_HEALTHCHECK_HOST == origin.hostname
+    ):
+        raise ImproperlyConfigured("Use a separate exact hostname for the Railway health probe.")
+    ALLOWED_HOSTS.append(RAILWAY_HEALTHCHECK_HOST)
+    SECURE_REDIRECT_EXEMPT = [r"^api/health/$"]
 CORS_ALLOWED_ORIGINS = [] if PRODUCTION else [FRONTEND_ORIGIN]
 CORS_ALLOW_CREDENTIALS = not PRODUCTION
 CORS_URLS_REGEX = r"^/api/"

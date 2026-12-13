@@ -16,6 +16,9 @@ def demo_identity(label):
 class Command(BaseCommand):
     help = "Refresh fictional sample meetings without changing user data."
 
+    def add_arguments(self, parser):
+        parser.add_argument("--initial", action="store_true", help="Create only missing samples.")
+
     @transaction.atomic
     def handle(self, **options):
         now = timezone.now().replace(second=0, microsecond=0)
@@ -25,6 +28,7 @@ class Command(BaseCommand):
             ("retro", "Team retrospective", "Capture lessons from the last release.", -1, 40),
             ("sync", "Engineering sync", "Review milestones and blockers.", -3, 25),
         ]
+        changed = 0
         for key, title, description, days, minutes in samples:
             start = now + timedelta(days=days)
             end = start + timedelta(minutes=minutes) if days < 0 else None
@@ -36,6 +40,9 @@ class Command(BaseCommand):
                 "status": Meeting.Status.ENDED if end else Meeting.Status.SCHEDULED,
             }
             meeting = Meeting.objects.filter(seed_key=key).first()
+            if meeting and options["initial"]:
+                continue
+            changed += 1
             if meeting:
                 Meeting.objects.filter(pk=meeting.pk).update(**fields)
             else:
@@ -50,4 +57,4 @@ class Command(BaseCommand):
                             "last_seen_at": end, "left_at": end,
                         },
                     )
-        self.stdout.write(self.style.SUCCESS(f"Refreshed {len(samples)} demo meetings."))
+        self.stdout.write(self.style.SUCCESS(f"Updated {changed} demo meetings."))

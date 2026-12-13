@@ -173,6 +173,14 @@ export async function verifyMedia({host, guest, newPage, origin, click, see, but
   await host.waitForFunction(() => window.shares[0]?.readyState === "live"
     && window.calls.some(pc => pc.getSenders().some(s => s.track === window.shares[0])));
   await see(guest.getByText(/Sharing screen/));
+  // Before the first display frame Chrome can report the viewport as the capture size.
+  await host.waitForFunction(() => {
+    const preview = document.querySelector('.tile[data-self="true"] video');
+    const track = window.shares[0];
+    const {width, height} = track.getSettings();
+    return preview.srcObject?.getVideoTracks()[0] === track && preview.readyState >= 2
+      && preview.videoWidth === width && preview.videoHeight === height;
+  });
   const dimensions = await host.evaluate(() => {
     const {width,height} = window.shares[0].getSettings();
     return {width,height};

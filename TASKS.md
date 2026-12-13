@@ -1,6 +1,6 @@
 # Implementation checklist
 
-**Current status** — Phase 3 frontend and integration verified locally on 13 December 2026. Submission target 4:30 PM IST, deadline 5 PM IST. See [frontend setup](frontend/README.md), [backend setup](backend/README.md), [PRD](PRD.md) and [architecture](ARCHITECTURE.md). Public release and optional real-time work remain pending.
+**Current status** — Phase 5 Railway deployment prepared locally on 13 December 2026. Submission target 4:30 PM IST, deadline 5 PM IST. See [frontend setup](frontend/README.md), [backend setup](backend/README.md), [PRD](PRD.md) and [architecture](ARCHITECTURE.md). Phase 4 is complete. The [Railway dashboard steps](README.md#railway-dashboard) and a public deployment check remain.
 
 ## Phase 1 inspection
 
@@ -29,7 +29,23 @@
 - [x] Verified the real Next dev server on localhost:3000 with Django on localhost:8000. Observed a single session bootstrap, authenticated-by-cookie dashboard requests and readable validation for malformed meeting input.
 - [x] Verified the real exported UI on isolated local Django/Uvicorn with independent Chrome profiles. Covered dashboard search, real database creation, copy, join, leave and rejoin, roster, host end, guest waiting, closed links, scheduling, editing, timezone switching, navigation, refresh, cancellation and offline recovery. The test uses temporary SQLite data.
 - [ ] Before deployment, verify production HTTPS, real domain invite links and persistent storage on the chosen host. Check the ASGI static response buffering warning on the hosting platform.
-- [ ] Wait for approval before WebRTC, screen sharing, chat delivery, advanced real-time features or deployment.
+- [x] Received approval for Phase 4, then for Phase 5 deployment preparation.
+
+## Phase 4 verification
+
+- [x] Checkpoint `checkpoint/phase4-stable` at `b6f4c98`. The user confirmed all 15 manual checks. All 49 backend tests passed before deployment work.
+- [x] Two- and three-context Chrome calls used fake cameras and microphones with actual peer connections, decoded frames and audio traffic. Verified live chat, screen sharing and camera restoration, guest denial, host mute and removal, reconnect, fallback and cleanup. Local HTTPS/WSS used an ephemeral test certificate.
+
+## Phase 5 verification
+
+- [x] Added a multi-stage Dockerfile, restricted build context, Railway configuration and one-worker startup after the volume mount. The deployment adapter accepts only the configured edge host and the dedicated health probe. No UI or database schema changes.
+- [x] Verified all 54 backend tests, system and migration checks, pip consistency and Linux CPython 3.13 wheel availability. Production checks retain W005 and W021 pending domain-specific HSTS review.
+- [x] Completed an isolated npm ci and production export on Windows. Verified four pages and scanned 25 exported scripts for local development URLs. TypeScript, ESLint and the required browser workflows passed.
+- [x] Reran the fake-device media suites over HTTP/WS and HTTPS/WSS. Both passed after synchronizing the test with the first local display frame. Chrome had sometimes reported its initial viewport before the capture dimensions settled. Exact remote resolution checks remain in place. Windows logged connection resets during local TLS teardown.
+- [x] Tested real Uvicorn HTTP and WebSocket traffic locally with simulated Railway edge headers. The four routes and health returned 200. An authorized upgrade returned 101, a wrong Origin returned 403, and a missing CSRF token returned 403. Startup refused a missing Railway mount and a weak key. Restart preserved all five temporary meetings, seven visits and hosting rights. Temporary data was removed.
+- [x] Reviewed tracked paths and historical blobs for credentials, private material and unrelated files. One earlier commit has personal author metadata. Review privacy before public GitHub release. The repository has no configured remote.
+- [x] Type-checked the optional Railway IaC file and evaluated it locally with SDK 3.22.0. No Railway login, plan, apply or public deployment was performed.
+- [ ] Docker is unavailable on the Windows machine. Verify the actual Linux image, volume ownership, Railway networking, domain, WebSocket upgrades and restart persistence on the service. Monitor WhiteNoise's static buffering warning. Keep the same volume and secret across releases.
 
 ## One-day budget
 
@@ -55,7 +71,7 @@ The brief gives one day **from receipt**. The user confirmed the cutoff above. T
 - [ ] Establish the remaining time, GitHub publishing access, repository destination, hosting account, budget and persistent disk availability. Resolve any cost or access issue early. Keep the existing empty directory intact.
 - [x] Create `backend/` with pinned dependencies, example configuration, Django settings, DRF, SQLite, sessions, CSRF, local CORS and health endpoint.
 - [x] Create `frontend/`, lock frontend packages, define lint, type-check and build scripts and test static export paths.
-- [ ] Exclude private material from any deployment build context.
+- [x] Exclude private material from any deployment build context.
 
 ### 2. Database and backend
 
@@ -83,10 +99,10 @@ The brief gives one day **from receipt**. The user confirmed the cutoff above. T
 ### 7. P1 only if P0 works and release time is protected
 
 - [x] Refine tablet and mobile layouts.
-- [ ] Add local camera/mic with explicit consent, track toggles, denial handling and cleanup.
-- [ ] Add session-authorized Channels presence and group chat. Test invalid origins, cross-room isolation, membership revocation, reconnect and polling fallback.
-- [ ] Add WebRTC signaling, two-peer audio/video and screen sharing. Test across networks and document relay coverage. Never equate a local preview with a connected call.
-- [ ] If time remains, add host mute-all and removal, then lock and waiting-room admission. Verify guest denial, effective enforcement and recovery. Defer authentication.
+- [x] Add local camera/mic with explicit consent, track toggles, denial handling and cleanup.
+- [x] Add session-authorized Channels presence and group chat. Test invalid origins, cross-room isolation, membership revocation, reconnect and polling fallback.
+- [x] Added WebRTC audio/video mesh, display capture, guest moderation checks, host mute and removal. Authentication, meeting locking and waiting-room admission remain deferred.
+- [ ] Test calls across networks. Configure and verify TURN if necessary.
 
 ### 8. Release checks
 
@@ -99,7 +115,7 @@ The brief gives one day **from receipt**. The user confirmed the cutoff above. T
 
 - [ ] Publish the reviewed repository to public GitHub. Build and deploy one service with HTTPS, the actual frontend origin, debug off, secure session settings and persistent SQLite. Migrate after mounting storage. Run the seed command. Check Django deployment settings.
 - [ ] Rehearse using the public invite from another browser. Verify protected actions and CSRF. If enabled, test WSS and media over HTTPS. Create a new schedule, restart and redeploy, and verify the same ID and start time survive.
-- [ ] Write README instructions for clean setup in PowerShell, dependency versions, environment examples, migrations, seeding, tests, architecture, schema, features, assumptions, limitations, TURN and deployment. Include both links and the unofficial educational designation.
+- [x] Documented setup, dependencies, verification, architecture, limitations and Railway release steps. Add the final verified public links at handoff.
 - [ ] Practice explaining how a meeting ID differs from host authority, why visits retain history, how local date input becomes UTC, why the disk matters and how signaling differs from media transport. Walk through the code behind one successful join and one denied action.
 - [ ] Check both URLs signed out, confirm no login or private assets are required, and supply the public GitHub and application links for submission.
 

@@ -1,1 +1,1 @@
-web: python -m uvicorn config.asgi:application --app-dir backend --host 0.0.0.0 --port "$PORT" --workers 1 --proxy-headers --forwarded-allow-ips "$FORWARDED_ALLOW_IPS" --ws websockets-sansio --ws-max-size 65536 --no-access-log
+web: python backend/start.py
