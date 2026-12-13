@@ -2,6 +2,8 @@
 import secrets
 from datetime import timedelta
 
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -39,12 +41,23 @@ def create_with_id(**fields):
     raise MeetingError(503, "id_unavailable", "Could not assign a meeting ID. Please retry.")
 
 
+def notify_roster(meeting, removed=None):
+    # Never announce a change that might roll back. REST remains usable without listeners.
+    event = {"type": "room.roster", "removed": removed}
+    transaction.on_commit(
+        lambda: async_to_sync(get_channel_layer().group_send)(f"room.{meeting.public_id}", event),
+        robust=True,
+    )
+
+
 def register(meeting, visitor, name, now):
     visit, created = meeting.visits.get_or_create(
         visitor_uuid=visitor, left_at=None,
         defaults={"display_name": name, "joined_at": now, "last_seen_at": now},
     )
-    if not created:
+    if created:
+        notify_roster(meeting)
+    else:
         visit.last_seen_at = now
         visit.save(update_fields=["last_seen_at"])
 
@@ -73,6 +86,7 @@ def expire_visits(meeting, now):
             visit.left_at = visit.last_seen_at + GRACE
         ParticipantVisit.objects.bulk_update(stale, ["left_at"])
         finish_if_empty(meeting)
+        notify_roster(meeting)
 
 
 @transaction.atomic
@@ -131,6 +145,7 @@ def room_action(public_id, visitor, action, fields):
             # A repeated leave after the last visitor exited is harmless.
             if meeting.status == Status.ACTIVE and own_visits.filter(left_at=None).update(left_at=now):
                 finish_if_empty(meeting)
+                notify_roster(meeting)
             return meeting
         if meeting.status == Status.ACTIVE:
             if action == "join":
@@ -139,6 +154,7 @@ def room_action(public_id, visitor, action, fields):
             elif action == "end":
                 meeting.visits.filter(left_at=None).update(left_at=now)
                 finish_if_empty(meeting)
+                notify_roster(meeting)
                 return meeting
             elif action == "heartbeat" and own_visits.filter(left_at=None).update(last_seen_at=now):
                 return meeting
@@ -146,3 +162,18 @@ def room_action(public_id, visitor, action, fields):
     # Commit timeout cleanup even when a stale client must receive 403 or 410.
     require_active(meeting)
     raise MeetingError(403, "not_joined", "Join the meeting first.")
+
+
+@transaction.atomic
+def remove_participant(public_id, host_visit, target):
+    meeting = find_meeting(public_id)
+    now = timezone.now()
+    current = meeting.visits.filter(left_at=None, last_seen_at__gt=now - GRACE)
+    if meeting.status != Status.ACTIVE or not current.filter(
+        id=host_visit, visitor_uuid=meeting.owner_uuid,
+    ).exists():
+        return False
+    if not current.exclude(id=host_visit).filter(id=target).update(left_at=now):
+        return False
+    notify_roster(meeting, removed=str(target))
+    return True

@@ -7,7 +7,9 @@
     "build": "next build --webpack",
     "lint": "eslint src tests",
     "typecheck": "tsc --noEmit",
-    "test:browser": "node tests/browser.mjs"
+    "test:browser": "node tests/browser.mjs",
+    "test:media": "node tests/browser.mjs --media",
+    "test:tls": "node tests/browser.mjs --media --tls"
   },
   "dependencies": {
     "@js-temporal/polyfill": "^0.5.1",

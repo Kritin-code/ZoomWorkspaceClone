@@ -1,15 +1,20 @@
 // Run after npm run build. Uses an isolated database and separate browser cookies.
+import { verifyMedia } from "./media.mjs";
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, existsSync, unlinkSync, rmdirSync, readFileSync } from "node:fs";
+import { randomBytes, createHash, X509Certificate } from "node:crypto";
+import { setDefaultCACertificates } from "node:tls";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
-const origin = "http://localhost:8015";
-const output = resolve("../artifacts/phase3");
+const tls = process.argv.includes("--tls");
+const origin = (tls ? "https" : "http") + "://localhost:8015";
+const media = process.argv.includes("--media");
+const output = resolve("../artifacts/phase4");
 const backend = resolve("../backend");
 const python = resolve(process.platform === "win32" ? "../.venv/Scripts/python.exe" : "../.venv/bin/python");
 const dist = resolve("out");
@@ -18,16 +23,38 @@ for (const page of ["", "join", "meeting", "calendar"]) {
   const html = readFileSync(join(dist, page, "index.html"), "utf8");
   const files = [...html.matchAll(/(?:href|src)="(\/_next\/static\/[^"?]+)/g)];
   assert.ok(files.length > 0);
-  for (const [,path] of files) assert.ok(existsSync(join(dist,path)), "Missing asset " + path);
+  for (const [,path] of files) {
+    assert.ok(existsSync(join(dist,path)), "Missing asset " + path);
+    if (path.endsWith(".js")) assert.doesNotMatch(readFileSync(join(dist,path), "utf8"),
+      /localhost:(3000|8000)|ws:\/\/localhost/);
+  }
 }
-assert.ok(!await fetch(origin + "/api/health/").catch(() => undefined), "Port 8015 must be free.");
+assert.ok(!await fetch("http://localhost:8015/api/health/", {redirect:"manual"}).catch(() => undefined), "Port 8015 must be free.");
 const temp = mkdtempSync(join(tmpdir(), "workplace-browser-"));
 const db = join(temp, "test.sqlite3");
 const env = {...process.env, DJANGO_ENV: "development", DJANGO_DEBUG: "0", SQLITE_PATH: db,
-  FRONTEND_ORIGIN: origin, FRONTEND_DIST: dist};
+  FRONTEND_ORIGIN: origin, FRONTEND_DIST: dist, STUN_URL: "", TURN_URL: ""};
+const key = join(temp, "localhost.key");
+const cert = join(temp, "localhost.pem");
+const tlsArgs = [];
+const flags = [];
+function prepareTls() {
+  const bundled = "C:/Program Files/Git/usr/bin/openssl.exe";
+  const openssl = existsSync(bundled) ? bundled : "openssl";
+  execFileSync(openssl, ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+    "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert],
+    {windowsHide: true, stdio: "pipe"});
+  const pem = readFileSync(cert, "utf8");
+  setDefaultCACertificates([pem]);
+  const publicKey = new X509Certificate(pem).publicKey.export({type:"spki",format:"der"});
+  flags.push("--ignore-certificate-errors-spki-list=" + createHash("sha256").update(publicKey).digest("base64"));
+  tlsArgs.push("--ssl-keyfile", key, "--ssl-certfile", cert);
+  env.DJANGO_ENV = "production";
+  env.DJANGO_SECRET_KEY = randomBytes(64).toString("hex");
+}
 const options = {env, cwd: backend, windowsHide: true};
 const manage = (...args) => execFileSync(python, ["manage.py", ...args], {...options, encoding: "utf8"});
-let server, browser, host, guest;
+let server, browser, host, guest, permissionBrowser;
 const errors = [];
 const button = (page, name) => page.getByRole("button", {name, exact: true});
 const dialog = page => page.getByRole("dialog");
@@ -37,10 +64,14 @@ async function capture(page, name) {
   await page.screenshot({path: join(output, name + ".png"), animations: "disabled"});
 }
 
-async function newPage() {
-  const context = await browser.newContext({
+async function newPage(allowMedia = false) {
+  if (media && !allowMedia) {
+    permissionBrowser ??= await chromium.launch({channel: process.env.BROWSER_CHANNEL || "chrome",
+      headless: true, args: [...flags, "--use-fake-device-for-media-stream"]});
+  }
+  const context = await (media && !allowMedia ? permissionBrowser : browser).newContext({
     viewport: {width: 1892, height: 987}, timezoneId: "Asia/Kolkata",
-    permissions: ["clipboard-read", "clipboard-write"],
+    permissions: ["clipboard-read", "clipboard-write", ...(allowMedia ? ["camera", "microphone"] : [])],
   });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
@@ -76,6 +107,7 @@ async function workflows() {
   await click(host, "Cancel");
   await click(host, "New meeting");
   await see(host.locator(".tile"));
+  await click(host, "Continue without microphone and camera");
   assert.match(host.url(), /\/meeting\/\?id=\d{11}$/);
   await capture(host, "meeting-room");
   await click(host, "Invite");
@@ -89,7 +121,7 @@ async function workflows() {
   await click(host, "Close");
   await host.reload();
   await see(host.locator(".tile"));
-  await click(host,"Audio");
+  await see(dialog(host).getByRole("button",{name:"Use microphone and camera"}));
   await capture(host,"media");
   await click(host,"Continue without microphone and camera");
   await click(host.getByRole("main"),"More");
@@ -101,6 +133,7 @@ async function workflows() {
   await guest.getByLabel("Display name").fill("Casey Lee");
   await click(dialog(guest), "Join");
   await see(guest.locator(".tile"));
+  await click(guest, "Continue without microphone and camera");
   assert.equal(await button(guest,"End").count(), 0);
   assert.equal(await button(guest,"Host tools").count(), 0);
   await see(host.locator(".tile").filter({hasText: "Casey Lee"}));
@@ -121,6 +154,7 @@ async function workflows() {
   await guest.getByLabel("Display name").fill("Casey Lee");
   await click(dialog(guest), "Join");
   await see(guest.locator(".tile"));
+  await click(guest, "Continue without microphone and camera");
   await click(host,"End");
   await capture(host, "end-confirmation");
   await click(host, "End Meeting for All");
@@ -176,8 +210,10 @@ async function workflows() {
   await event.first().click();
   await click(host, "Start");
   await see(host.locator(".tile"));
+  await click(host, "Continue without microphone and camera");
   await click(dialog(guest), "Join");
   await see(guest.locator(".tile"));
+  await click(guest, "Continue without microphone and camera");
   await click(host, "End");
   await click(host, "End Meeting for All");
   await see(guest.getByText("Meeting ended.", {exact:true}));
@@ -205,6 +241,7 @@ async function workflows() {
   assert.equal(await host.getByText("Cancel this appointment").count(),0);
   await click(host,"New meeting");
   await see(host.locator(".tile"));
+  await click(host, "Continue without microphone and camera");
   await capture(host,"mobile-room");
   await click(host,"End");
   await click(host,"End Meeting for All");
@@ -223,28 +260,48 @@ async function workflows() {
 
 try {
   mkdirSync(output,{recursive:true});
+  if (tls) prepareTls();
   manage("migrate","--noinput");
   manage("seed_meetings");
-  server = spawn(python,["-m","uvicorn","config.asgi:application","--host","localhost","--port","8015","--log-level","warning","--no-access-log"],{...options,stdio:"inherit"});
+  server = spawn(python,["-m","uvicorn","config.asgi:application","--host","localhost","--port","8015","--ws","websockets-sansio","--ws-max-size","65536","--log-level","warning","--no-access-log", ...tlsArgs],{...options,stdio:"inherit"});
   for (let i=0; i<50; i++) {
     if (server.exitCode !== null) throw Error("Local ASGI process stopped.");
     if (await fetch(origin+"/api/health/").then(r=>r.ok).catch(()=>false)) break;
     await wait(150);
   }
-  browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || "chrome",headless:true});
-  await workflows();
+  browser = await chromium.launch({
+    channel: process.env.BROWSER_CHANNEL || "chrome", headless: true,
+    args: media ? [...flags, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] : flags,
+  });
+  if (media) {
+    host = await newPage(true);
+    guest = await newPage(true);
+    await verifyMedia({host, guest, newPage, origin, click, see, button, dialog, capture});
+    assert.deepEqual(errors, []);
+  } else await workflows();
 } catch (error) {
   if (host) await capture(host,"failure-host");
   if (guest) await capture(guest,"failure-guest");
   console.error(errors);
   throw error;
 } finally {
+  await permissionBrowser?.close();
   await browser?.close();
   if (server && server.exitCode === null) {
     const exit = once(server,"exit");
     server.kill();
     await exit;
   }
-  for (const suffix of ["","-wal","-shm","-journal"]) if (existsSync(db+suffix)) unlinkSync(db+suffix);
-  rmdirSync(temp);
+  // Windows sometimes retains the SQLite handle briefly after process exit.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      for (const suffix of ["","-wal","-shm","-journal"]) if (existsSync(db+suffix)) unlinkSync(db+suffix);
+      for (const path of [key,cert]) if (existsSync(path)) unlinkSync(path);
+      rmdirSync(temp);
+      break;
+    } catch (error) {
+      if (attempt >= 30 || !["EPERM", "EBUSY", "ENOTEMPTY"].includes(error.code)) throw error;
+      await wait(100);
+    }
+  }
 }

@@ -5,11 +5,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import {
   CalendarDays, Captions, ChevronUp, Ellipsis, Heart, Info, LayoutGrid, Link2, MessageSquare,
-  MicOff, OctagonX, Presentation, Settings, ShieldCheck, SquareArrowUp, Users, VideoOff, X,
+  Mic, MicOff, Video, OctagonX, Presentation, Settings, ShieldCheck, SquareArrowUp, Users, VideoOff, X,
 } from "lucide-react";
 import { api, message } from "@/lib/api";
 import { initials } from "@/lib/time";
 import { useRoom } from "@/hooks/useRoom";
+import { useConference, type Person } from "@/hooks/useConference";
+import { ChatPanel, Devices, Tile, status } from "./RoomPanels";
 import Invitation from "./Invitation";
 import Modal, { Alert } from "./Modal";
 
@@ -23,8 +25,11 @@ export default function MeetingRoom() {
 }
 
 function RoomView({id}: {id: string}) {
-  const {room, terminal, network, setTerminal} = useRoom(id);
-  const [popup, setPopup] = useState<Popup>(null);
+  const {room, terminal, network, setTerminal, live} = useRoom(id);
+  const self = terminal ? undefined : room?.participants.find(p => p.is_self)?.id;
+  const call = useConference(id, self, live, setTerminal);
+  const [removing, setRemoving] = useState<Person>();
+  const [popup, setPopup] = useState<Popup>("media");
   const [panels, setPanels] = useState<Panel[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -56,7 +61,14 @@ function RoomView({id}: {id: string}) {
     </div>
   </div>;
 
-  const {meeting, participants} = room;
+  const {meeting} = room;
+  const audio = !!call.local?.getAudioTracks()[0]?.enabled;
+  const video = !call.sharing && !!call.local?.getVideoTracks()[0]?.enabled;
+  const participants: Person[] = (call.roster || room.participants).map(p =>
+    p.is_self ? {...p, audio, video: video || call.sharing, sharing: call.sharing} : p);
+  const online = !!call.roster;
+  const muteAll = <button disabled={!online || participants.length < 2}
+    onClick={() => call.send({type: "mute_all"})}>Mute All</button>;
   function panelButton(panel: Panel, icon: React.ReactNode) {
     return <button aria-pressed={panels.includes(panel)} onClick={() => toggle(panel)}>
       <span>{icon}{panel === "Participants" && <sup>{participants.length}</sup>}</span>{panel}</button>;
@@ -70,22 +82,31 @@ function RoomView({id}: {id: string}) {
         <LayoutGrid size={17}/>
       </div>
       {network && <div role="alert" className="network">{network} Reconnecting…</div>}
+      {call.reconnecting && <div className="network" role="status">Reconnecting to live audio, video and chat…</div>}
+      {call.notice && <div className="network" role="status">{call.notice}
+        <button aria-label="Dismiss" onClick={call.dismiss}><X size={16}/></button></div>}
       <div className="canvas" style={{gridTemplateColumns:`repeat(${Math.ceil(Math.sqrt(participants.length))}, minmax(0,1fr))`}}>
-        {participants.map(p => <div className="tile" key={p.id}>
-          <div className="avatar">{initials(p.display_name)}</div>
-          <div className="name-tag"><MicOff size={18}/><span>{p.display_name}{p.is_host && " (Host)"}{p.is_self && " · Me"}</span></div>
-        </div>)}
+        {participants.map(p => {
+          const remote = p.connection ? call.remote[p.connection] : undefined;
+          return <Tile key={p.id} person={p} remote={remote} retry={call.reconnect}
+            stream={p.is_self ? call.local : remote?.stream}/>;
+        })}
       </div>
       <div className="toolbar">
         <div className="devices">
-          <button onClick={() => setPopup("media")} title="Microphone unavailable"><span><MicOff/><ChevronUp size={12}/></span>Audio</button>
-          <button onClick={() => setPopup("media")} title="Camera unavailable"><span><VideoOff/><ChevronUp size={12}/></span>Video</button>
+          <button onClick={() => call.toggle("audio")} disabled={call.pending} aria-pressed={audio}
+            title={audio ? "Mute microphone" : "Turn on microphone"}>
+            <span>{audio ? <Mic/> : <MicOff/>}<ChevronUp size={12}/></span>Audio</button>
+          <button onClick={() => call.toggle("video")} disabled={call.pending || call.sharing || call.choosing} aria-pressed={video}
+            title={call.sharing ? "Stop sharing to use the camera" : video ? "Stop video" : "Start video"}>
+            <span>{video ? <Video/> : <VideoOff/>}<ChevronUp size={12}/></span>Video</button>
         </div>
         <div className="tools">
           {panelButton("Participants", <Users/>)}
           {panelButton("Chat", <MessageSquare/>)}
           <button disabled title="Reactions unavailable"><Heart/>React</button>
-          <button disabled title="Screen sharing unavailable"><SquareArrowUp/>Share</button>
+          <button className="share" aria-pressed={call.sharing} disabled={call.choosing || (!call.sharing && call.pending)}
+            onClick={call.share}><SquareArrowUp/>{call.sharing ? "Stop Share" : "Share"}</button>
           {meeting.is_host && panelButton("Host tools", <ShieldCheck/>)}
           <button onClick={() => setPopup("more")}><Ellipsis/>More</button>
         </div>
@@ -100,17 +121,20 @@ function RoomView({id}: {id: string}) {
         {panel === "Participants" ? <>
           <div className="panel-content">{participants.map(p => <div className="person" key={p.id}>
             <b>{initials(p.display_name)}</b>
-            <span>{p.display_name}{p.is_host && " (Host)"}{p.is_self && " · Me"}</span>
-            <MicOff/><VideoOff/>
+            <span>{p.display_name}{p.is_host && " (Host)"}{p.is_self && " · Me"}
+              {!p.is_self && <small>{status(p, call.remote[p.connection || ""])}</small>}</span>
+            <Devices person={p}/>
+            {meeting.is_host && !p.is_self && <button className="remove" aria-label={"Remove " + p.display_name}
+              disabled={!online} onClick={() => setRemoving(p)}>Remove</button>}
           </div>)}</div>
           <footer><button onClick={() => setPopup("info")}>Invite</button>
-            {meeting.is_host && <button disabled title="Unavailable">Mute All</button>}
+            {meeting.is_host && muteAll}
             <button onClick={() => setPopup("more")}>More</button></footer>
-        </> : panel === "Chat" ? <>
-          <div className="panel-content text-center">Live chat is unavailable in this version.</div>
-          <div className="composer">To <b>Meeting Group Chat</b><textarea disabled placeholder="Messaging unavailable"/></div>
-        </> : <div className="panel-content">
-          <p>Meeting controls · Unavailable</p>
+        </> : panel === "Chat" ? <ChatPanel messages={call.chat} online={online} send={call.send}/> :
+          <div className="panel-content">
+          <div className="moderation">{muteAll}
+            <button onClick={() => setPanels(["Participants"])}>Manage participants</button></div>
+          <p>Additional controls · Unavailable</p>
           {["Waiting room","Lock meeting","Unmute self","Start video","Chat","Rename self"].map(label =>
             <div key={label} className="fake-toggle">{label}<button disabled aria-label={label + " unavailable"}/></div>)}
         </div>}
@@ -119,10 +143,22 @@ function RoomView({id}: {id: string}) {
     {popup === "info" && <Modal title="Meeting information" className="dark-dialog" close={() => setPopup(null)}>
       <div className="details"><h3>{meeting.title}</h3><Invitation meeting={meeting}/></div>
     </Modal>}
-    {popup === "media" && <Modal title="Audio and video" className="dark-dialog media" close={() => setPopup(null)}>
-      <div className="flex justify-center gap-6 py-8 text-blue-300"><MicOff size={56}/><VideoOff size={56}/></div>
-      <p>Microphone and camera access is unavailable in this version.</p>
-      <button className="btn primary mt-7" onClick={() => setPopup(null)}>Continue without microphone and camera</button>
+    {removing && <Modal title="Remove participant?" className="dark-dialog media" close={() => setRemoving(undefined)}>
+      <p>Remove {removing.display_name} from this meeting? They can join again with the invitation.</p>
+      <button className="btn danger mt-6" disabled={!online} onClick={() => {
+        call.send({type: "remove", target: removing.id});
+        setRemoving(undefined);
+      }}>Remove participant</button>
+    </Modal>}
+    {popup === "media" && <Modal title="Audio and video" hiddenTitle className="dark-dialog media" close={() => setPopup(null)}>
+      <div className="preview-art" aria-hidden="true">
+        <Video/><Mic/><div>{["AL", "JD", "NS", "SK", "PM", "BJ"].map(name => <span key={name}>{name}</span>)}</div>
+      </div>
+      <h2>Do you want people to see you in the meeting?</h2>
+      <p>You can turn off your microphone and camera anytime in the meeting.</p>
+      <button className="btn primary mt-5" onClick={() => { setPopup(null); call.toggle("both"); }}>
+        <Video size={20}/>Use microphone and camera</button>
+      <button className="skip-media" onClick={() => setPopup(null)}>Continue without microphone and camera</button>
     </Modal>}
     {popup === "more" && <Modal title="More" className="dark-dialog more-menu" close={() => setPopup(null)}>
       <div className="extra-tools">

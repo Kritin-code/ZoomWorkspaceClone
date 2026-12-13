@@ -1,0 +1,250 @@
+import { setTimeout as wait } from "node:timers/promises";
+import assert from "node:assert/strict";
+
+// Observe native objects only in the test page, without changing SDP, ICE, tracks or stats.
+function observe() {
+  window.calls = [];
+  window.inputs = [];
+  window.shares = [];
+  window.sockets = [];
+  window.events = [];
+  window.RTCPeerConnection = class extends RTCPeerConnection {
+    constructor(...args) { super(...args); window.calls.push(this); }
+  };
+  window.WebSocket = class extends WebSocket {
+    constructor(...args) {
+      super(...args);
+      window.sockets.push(this);
+      this.addEventListener("message", e => window.events.push(JSON.parse(e.data)));
+    }
+  };
+  const devices = navigator.mediaDevices;
+  const display = devices.getDisplayMedia.bind(devices);
+  devices.getDisplayMedia = async constraints => {
+    const media = await display(constraints);
+    window.shares.push(...media.getTracks());
+    return media;
+  };
+  const acquire = devices.getUserMedia.bind(devices);
+  devices.getUserMedia = async constraints => {
+    const media = await acquire(constraints);
+    window.inputs.push(...media.getTracks());
+    return media;
+  };
+}
+
+async function connected(page, count) {
+  const deadline = Date.now() + 25000;
+  while (Date.now() < deadline) {
+    const result = await page.evaluate(async n => {
+      const report = [];
+      const peers = window.calls.filter(p => p.signalingState !== "closed");
+      const tiles = [...document.querySelectorAll('.tile[data-self="false"] video')];
+      if (peers.length !== n || tiles.length !== n) return false;
+      if (!tiles.every(v => !v.muted && v.srcObject?.getTracks().length === 2 && v.videoWidth && v.currentTime > 0)) return false;
+      for (const pc of peers) {
+        if (pc.connectionState !== "connected") return false;
+        const stats = [...(await pc.getStats()).values()];
+        if (!stats.some(r => r.type === "inbound-rtp" && r.kind === "video" && r.framesDecoded >= 10)
+          || !stats.some(r => r.type === "inbound-rtp" && r.kind === "audio" && r.bytesReceived > 0)
+          || !stats.some(r => r.type === "outbound-rtp" && r.kind === "video" && r.framesEncoded > 0)
+          || !stats.some(r => r.type === "outbound-rtp" && r.kind === "audio" && r.bytesSent > 0)) return false;
+        const inbound = stats.filter(r => r.type === "inbound-rtp");
+        const total = (kind, key) => inbound.filter(r => r.kind === kind).reduce((sum,r) => sum + (r[key] || 0), 0);
+        report.push({state: pc.connectionState, audioBytes: total("audio","bytesReceived"),
+          videoBytes: total("video","bytesReceived"), framesDecoded: total("video","framesDecoded")});
+      }
+      return report;
+    }, count);
+    if (result) {
+      assert.equal(result.length, count);
+      return result;
+    }
+    await wait(150);
+  }
+  const diagnostic = await page.evaluate(() => ({
+    peers: window.calls.map(pc => [pc.connectionState, pc.signalingState, pc.iceConnectionState]),
+    video: [...document.querySelectorAll("video")].map(v => [v.videoWidth, v.currentTime, v.paused]),
+  }));
+  assert.fail("Timed out waiting for decoded audio/video " + JSON.stringify(diagnostic));
+}
+
+async function stopped(page) {
+  await page.waitForFunction(() => window.inputs.length >= 2 && window.inputs.every(t => t.readyState === "ended")
+    && window.shares.every(t => t.readyState === "ended")
+    && window.calls.length && window.calls.every(pc => pc.signalingState === "closed")
+    && window.sockets.every(ws => ws.readyState === WebSocket.CLOSED));
+}
+
+async function track(page, kind, enabled) {
+  await page.waitForFunction(({kind, enabled}) => {
+    const local = document.querySelector('.tile[data-self="true"] video')?.srcObject;
+    const input = local?.getTracks().find(t => t.kind === kind);
+    return input?.readyState === "live" && input.enabled === enabled &&
+      window.calls.some(pc => pc.connectionState === "connected" && pc.getSenders().some(s => s.track === input));
+  }, {kind, enabled});
+}
+
+export async function verifyMedia({host, guest, newPage, origin, click, see, button, dialog, capture}) {
+  const third = await newPage(true);
+  const pages = [host, guest, third];
+  for (const page of pages) await page.addInitScript(observe);
+  async function consent(page) {
+    await click(page, "Use microphone and camera");
+    await page.waitForFunction(() => {
+      const local = document.querySelector('.tile[data-self="true"] video');
+      return local?.muted && local.videoWidth > 0 && local.srcObject?.getTracks().length === 2;
+    });
+  }
+  await host.goto(origin);
+  await click(host, "New meeting");
+  await see(button(host, "Use microphone and camera"));
+  assert.equal(await host.evaluate(() => window.inputs.length), 0);
+  await capture(host, "permission");
+  await consent(host);
+  const id = new URL(host.url()).searchParams.get("id");
+  const invite = origin + "/join/?meeting=" + id;
+  async function join(page, name, late = false) {
+    await page.goto(invite);
+    await page.getByLabel("Display name").fill(name);
+    await click(dialog(page), "Join");
+    if (!late) return consent(page);
+    await click(page, "Continue without microphone and camera");
+    await page.waitForFunction(() => window.calls.length === 2 &&
+      window.calls.every(pc => pc.connectionState === "connected"));
+    assert.equal(await page.evaluate(() => window.inputs.length), 0);
+    await click(page, "Audio");
+    await track(page, "audio", true);
+    await click(page, "Video");
+    await track(page, "video", true);
+  }
+  await join(guest, "Casey Lee");
+  console.log("Two-way media", await Promise.all([connected(host, 1), connected(guest, 1)]));
+  for (const p of [host,guest]) {
+    const scheme = await p.evaluate(() => new URL(window.sockets.at(-1).url).protocol);
+    assert.equal(scheme, origin.startsWith("https") ? "wss:" : "ws:");
+    const cookies = await p.context().cookies();
+    assert.equal(cookies.find(c => c.name === "sessionid").httpOnly, true);
+    for (const name of ["sessionid","csrftoken"]) {
+      assert.equal(cookies.find(c => c.name === name).secure, scheme === "wss:");
+    }
+  }
+  console.log("Same-origin cookies and signaling scheme OK", origin);
+  await capture(host, "two-person");
+  for (const [name, kind] of [["Audio","audio"], ["Video","video"]]) {
+    await click(guest, name);
+    await track(guest, kind, false);
+    if (kind === "video") await see(host.locator('.tile[data-self="false"] .avatar'));
+    await click(guest, name);
+    await track(guest, kind, true);
+  }
+  for (const page of [host, guest]) await click(page.getByRole("main"), "Chat");
+  const message = "Ready <b>for the demo</b>?";
+  await host.getByLabel("Message", {exact: true}).fill(message);
+  await click(host, "Send message");
+  await see(guest.getByText(message, {exact: true}));
+  assert.equal(await guest.locator(".chat-history article div b").count(), 0);
+  await guest.getByLabel("Message", {exact: true}).fill("Yes, I can hear you.");
+  await guest.getByLabel("Message", {exact: true}).press("Enter");
+  await see(host.getByText("Yes, I can hear you."));
+  await see(host.locator("article time"));
+  await host.locator(".tools button").first().click();
+  const chatBox = guest.getByLabel("Message", {exact:true});
+  await chatBox.fill("x".repeat(1001));
+  assert.equal((await chatBox.inputValue()).length, 1000);
+  await chatBox.fill("");
+  assert.equal(await button(guest, "Send message").isDisabled(), true);
+  await capture(host, "live-chat");
+  await guest.evaluate(() => {
+    const target = window.events.filter(e => e.type === "roster").at(-1).participants.find(p => p.is_host).id;
+    for (const frame of [{type:"mute_all"}, {type:"remove", target}]) window.sockets.at(-1).send(JSON.stringify(frame));
+  });
+  await guest.waitForFunction(() => window.events.filter(e => e.code === "host_only").length === 2);
+  await track(host, "audio", true);
+  await click(host, "Mute All");
+  await track(guest, "audio", false);
+  await track(host, "audio", true);
+  await see(host.locator(".person").filter({hasText:"Casey Lee"}).getByLabel("Muted", {exact:true}));
+  await click(guest, "Audio");
+  await track(guest, "audio", true);
+  console.log("Track toggles, text rendering, chat, forged actions and host mute OK");
+
+  await click(host, "Share");
+  await host.waitForFunction(() => window.shares[0]?.readyState === "live"
+    && window.calls.some(pc => pc.getSenders().some(s => s.track === window.shares[0])));
+  await see(guest.getByText(/Sharing screen/));
+  const dimensions = await host.evaluate(() => {
+    const {width,height} = window.shares[0].getSettings();
+    return {width,height};
+  });
+  await guest.waitForFunction(({width,height}) => {
+    const video = document.querySelector('.tile[data-self="false"] video');
+    return video.videoWidth === width && video.videoHeight === height;
+  }, dimensions);
+  console.log("Remote display capture", dimensions);
+  await capture(guest, "screen-share");
+  await click(host, "Stop Share");
+  await track(host, "video", true);
+  await host.waitForFunction(() => window.shares[0].readyState === "ended");
+  await click(host, "Share");
+  await see(button(host, "Stop Share"));
+  // Exercise the ended listener independently of the toolbar. No native picker interaction.
+  await host.evaluate(() => {
+    const track = window.shares[1];
+    track.stop();
+    track.dispatchEvent(new Event("ended"));
+  });
+  await track(host, "video", true);
+  await see(button(host, "Share"));
+  console.log("Share stop, synthetic ended event and camera restoration OK");
+
+  await join(third, "Jordan Park");
+  console.log("Three-way mesh", await Promise.all(pages.map(p => connected(p, 2))));
+  await see(host.getByText("Participants (3)"));
+  await capture(host, "three-person");
+  await third.setViewportSize({width:390,height:844});
+  await capture(third, "mobile-media");
+  await click(third, "Leave");
+  await click(third, "Leave Meeting");
+  await see(third.getByText("Active meetings"));
+  await stopped(third);
+  await see(host.getByText("Participants (2)"));
+  await join(third, "Jordan Park", true);
+  await Promise.all(pages.map(p => connected(p, 2)));
+  await click(host, "Remove Jordan Park");
+  await click(host, "Remove participant");
+  await see(third.getByText(/host removed you/));
+  await stopped(third);
+  const denied = await third.evaluate(meeting => new Promise(resolve => {
+    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws/meetings/" + meeting + "/");
+    ws.onopen = () => resolve(false);
+    ws.onclose = () => resolve(true);
+  }), id);
+  assert.ok(denied);
+  await see(host.getByText("Participants (2)"));
+  console.log("Leave, rejoin, removal, socket rejection and cleanup OK");
+  await guest.evaluate(() => window.sockets.at(-1).close());
+  await guest.waitForFunction(() => window.sockets.length === 2);
+  await Promise.all([connected(host, 1), connected(guest, 1)]);
+  console.log("Socket reconnect and peer replacement OK");
+  await click(host, "End");
+  await click(host, "End Meeting for All");
+  await see(guest.getByText("Meeting ended.", {exact:true}));
+  await Promise.all([stopped(host), stopped(guest)]);
+  console.log("End-for-all closes all peer connections, sockets and tracks OK");
+
+  const deniedPage = await newPage();
+  await deniedPage.routeWebSocket("**/ws/meetings/**", route => route.close());
+  await deniedPage.goto(origin);
+  await click(deniedPage, "New meeting");
+  await click(deniedPage, "Use microphone and camera");
+  await see(deniedPage.getByText(/Access denied/));
+  await see(deniedPage.locator(".avatar"));
+  await see(deniedPage.getByText(/Reconnecting to live/));
+  const fallback = await deniedPage.waitForResponse(r => r.url().endsWith("/room/"));
+  assert.equal(fallback.status(), 200);
+  await click(deniedPage, "End");
+  await click(deniedPage, "End Meeting for All");
+  await see(deniedPage.getByText("Upcoming meetings"));
+  console.log("Permission denial, blocked socket, REST polling and continued room use OK");
+}

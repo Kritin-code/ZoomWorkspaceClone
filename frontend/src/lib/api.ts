@@ -3,6 +3,12 @@ import type { Dashboard, Meeting, Preview, Room, Schedule, Session } from "./typ
 const base = process.env.NEXT_PUBLIC_API_BASE ||
   (process.env.NODE_ENV === "development" ? "http://localhost:8000/api/" : "/api/");
 
+export function signalingUrl(id: string) {
+  const url = new URL("/ws/meetings/" + id + "/", new URL(base, window.location.href));
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.href;
+}
+
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status: number) {
     super(message);

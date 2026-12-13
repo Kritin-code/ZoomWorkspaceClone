@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError, message } from "@/lib/api";
 import type { Room } from "@/lib/types";
 
 export function useRoom(id: string) {
+  const live = useRef(false);
   const [room, setRoom] = useState<Room>();
   const [terminal, setTerminal] = useState("");
   const [network, setNetwork] = useState("");
@@ -19,7 +20,7 @@ export function useRoom(id: string) {
       } else setNetwork(message(error));
     }
     async function refresh() {
-      if (fetching || !active) return;
+      if (fetching || !active || live.current) return;
       fetching = true;
       try {
         const snapshot = await api.room(id);
@@ -33,7 +34,10 @@ export function useRoom(id: string) {
     async function heartbeat() {
       if (beating || !active) return;
       beating = true;
-      try { await api.heartbeat(id); }
+      try {
+        await api.heartbeat(id);
+        if (active) setNetwork("");
+      }
       catch (err) { handle(err); }
       finally { beating = false; }
     }
@@ -53,5 +57,5 @@ export function useRoom(id: string) {
       document.removeEventListener("visibilitychange", visibleRefresh);
     };
   }, [id, terminal]);
-  return {room, terminal, network, setTerminal};
+  return {live, room, terminal, network, setTerminal};
 }

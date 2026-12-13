@@ -57,6 +57,22 @@ SECURE_REFERRER_POLICY = "same-origin"
 
 ROOT_URLCONF = "config.urls"
 ASGI_APPLICATION = "config.asgi.application"
+CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}}
+ICE_SERVERS = []
+if stun := os.getenv("STUN_URL", "stun:stun.l.google.com:19302"):
+    if not stun.startswith(("stun:", "stuns:")):
+        raise ImproperlyConfigured("Invalid STUN_URL.")
+    ICE_SERVERS.append({"urls": stun})
+if turn := os.getenv("TURN_URL"):
+    if not turn.startswith(("turn:", "turns:")) or not all(
+        os.getenv(key) for key in ("TURN_USERNAME", "TURN_CREDENTIAL")
+    ):
+        raise ImproperlyConfigured("Set a TURN URL, username and credential together.")
+    ICE_SERVERS.append({
+        "urls": turn, "username": os.environ["TURN_USERNAME"],
+        "credential": os.environ["TURN_CREDENTIAL"],
+    })
+
 INSTALLED_APPS = ["django.contrib.sessions", "corsheaders", "rest_framework", "meetings"]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
