@@ -1,0 +1,49 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Django
+*.sqlite3
+*.sqlite3-*
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+staticfiles/
+media/
+
+# Node.js
+node_modules/
+.next/
+out/
+dist/
+coverage/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+.django-secret
+*.pem
+*.key
+credentials*.json
+secrets*.json
+.aws/
+.codex/
+
+# Private reference materials
+references/
+
+# IDE
+.vscode/
+.idea/
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

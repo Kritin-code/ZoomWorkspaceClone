@@ -1,0 +1,73 @@
+# Workplace meeting API
+
+Unofficial educational Zoom Workplace clone. Phase 2 provides the Django API only. There is no browser meeting UI yet. All PowerShell examples start at the repository root on Windows with Python 3.13.2.
+
+## Run locally
+
+The existing checkout already has a virtual environment. On a fresh checkout first run `python -m venv .venv` with Python 3.13.2. Activation is optional.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe backend\manage.py migrate
+.\.venv\Scripts\python.exe backend\manage.py seed_meetings
+.\.venv\Scripts\python.exe backend\manage.py runserver localhost:8000
+```
+
+Open [health](http://localhost:8000/api/health/) or [dashboard JSON](http://localhost:8000/api/meetings/). A 404 at the site root is expected until the frontend is connected. Stop the development server with Ctrl+C.
+
+The seed command refreshes two future meetings and two ended meetings with six fictional attendance records. It preserves the generated IDs and all user meetings. Running it again moves the sample dates relative to now. A fresh checkout needs migrations before seeding. Commit migration files and keep the local database private.
+
+## Try one meeting
+
+In another PowerShell window use a single cookie jar for the host. Both cookies and the CSRF header are necessary. Repeat the session request with a different session variable for a guest.
+
+```powershell
+$api = 'http://localhost:8000/api'
+$session = Invoke-RestMethod "$api/session/" -SessionVariable hostCookies
+$headers = @{ 'X-CSRFToken' = $session.csrf_token }
+$room = Invoke-RestMethod "$api/meetings/" -Method Post -WebSession $hostCookies -Headers $headers -ContentType 'application/json' -Body '{"kind":"instant"}'
+$id = $room.meeting.id
+$room.participants
+Invoke-RestMethod "$api/meetings/$id/end/" -Method Post -WebSession $hostCookies -Headers $headers -ContentType 'application/json' -Body '{}'
+Invoke-RestMethod "$api/meetings/" -WebSession $hostCookies
+```
+
+Finish within two minutes or renew the visit with the heartbeat endpoint. Invitations use `http://localhost:3000` by default. The frontend route will be built in Phase 3. For now, paste the invitation into the JSON request for `POST /api/meetings/resolve/` or `POST /api/meetings/join/`. See the [API contract](../ARCHITECTURE.md#rest-contract).
+
+## Verify changes
+
+```powershell
+.\.venv\Scripts\python.exe backend\manage.py check
+.\.venv\Scripts\python.exe backend\manage.py showmigrations
+.\.venv\Scripts\python.exe backend\manage.py makemigrations --check --dry-run
+.\.venv\Scripts\python.exe backend\manage.py test -v 2
+```
+
+Django creates an isolated SQLite test database, applies migrations and discards it afterward. The API tests simulate different cookie jars. The CSRF test explicitly enables enforcement. For schema changes, generate migrations using `manage.py makemigrations meetings` and review them before applying.
+
+## How to explain the code
+
+| File | What it does |
+| --- | --- |
+| `manage.py` and `config/asgi.py` | Start management commands and expose Django to an ASGI web server. |
+| `config/settings.py` | Selects the database, origin, deployment mode, cookie policy and optional exported UI. Reads process environment variables. `.env.example` lists settings and is not loaded automatically. |
+| `config/urls.py` and `meetings/urls.py` | Map an HTTP path to the view that handles it. |
+| `meetings/models.py` and `migrations/` | Define tables and constraints, then reproduce them on a blank database. |
+| `meetings/serializers.py` | Rejects unexpected fields, validates real local times and converts invitation input to a public ID. |
+| `meetings/views.py` | Gets the visitor from the session, validates input, calls a service and returns JSON. |
+| `meetings/services.py` | Checks ownership, serializes writes and opens or closes visits. |
+| `meetings/presentation.py` | Chooses response fields. It keeps owner and visitor identifiers private. |
+| `meetings/errors.py` | Gives the frontend predictable error codes and safe messages. |
+| `meetings/management/commands/seed_meetings.py` | Updates only labeled sample meetings and their fictional participants. |
+| `meetings/tests/` | Tests lifecycle, scheduling, identity, error handling, data integrity and seeding. |
+
+**Why two tables?** A meeting has one timeline. Each attendee may leave and come back several times. Separate visits preserve each interval and the dashboard can still show the meeting once.
+
+**Why can two people have the same name?** Each browser has its own server-side session. The server compares a private visitor UUID to the owner when someone tries to start, cancel, edit or end. The displayed name never decides permissions. Sharing a browser profile shares authority. Clearing cookies or losing the session means losing access to private history and hosting rights. No recovery flow exists.
+
+**What happens if two actions arrive at once?** A short SQLite transaction takes the write reservation before checking the meeting state. A competing command waits, then sees the committed state. If Start succeeds first, Cancel sees an active meeting and returns 409. A unique index also prevents two open visits for one visitor in a room.
+
+**Why keep timezone and UTC?** UTC identifies the instant for sorting and comparison. The IANA zone preserves the original scheduling context. If a daylight-saving change makes a wall time impossible or ambiguous, the API asks for a different time.
+
+See [architecture and deployment](../ARCHITECTURE.md) for production configuration and the boundaries of this demo.

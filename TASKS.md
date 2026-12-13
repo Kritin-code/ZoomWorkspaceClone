@@ -1,6 +1,6 @@
 # Implementation checklist
 
-**Current status** — Planning only. The next stage requires the user's approval. [PRD.md](PRD.md) defines acceptance. [ARCHITECTURE.md](ARCHITECTURE.md) proposes the contracts.
+**Current status** — Phase 2 backend complete on 13 December 2026. Phase 3 awaits approval. [PRD.md](PRD.md) defines acceptance. [ARCHITECTURE.md](ARCHITECTURE.md) documents implemented contracts and future integration. [Backend guide](backend/README.md) covers local setup and code structure.
 
 ## Phase 1 inspection
 
@@ -10,7 +10,16 @@
 - [x] Reproduced two setup issues. Restricted PowerShell blocks `npm.ps1`, so use `npm.cmd`. Python could not load `Asia/Kolkata`. Include `tzdata` during setup and repeat that check.
 - [x] Verified ignore rules for private references, virtual environment, dependencies, builds, environment files and local SQLite files. Git author settings exist. Review commit metadata for public exposure before publication. GitHub CLI was absent from PATH. Git over HTTPS remains an option.
 - [x] Prepared AGENTS.md, PRD.md, ARCHITECTURE.md and TASKS.md. No dependency installation, scaffolding, application tests or publication in this phase.
-- [ ] Obtain implementation approval.
+- [x] Obtain Phase 2 approval for backend implementation and testing.
+
+## Phase 2 verification
+
+- [x] Installed and pinned Python dependencies in the existing virtual environment. Verified `pip check` and `Asia/Kolkata`. Extended Git exclusions for databases, local secrets and credentials.
+- [x] Applied both meetings migrations and Django sessions. Ran `seed_meetings` twice. Confirmed four sample meetings, six visits, SQLite integrity and no foreign key violations.
+- [x] Ran Django checks and migration drift detection. All 32 tests passed on a fresh test database. Test discovery works from the repository root with `python backend/manage.py test` using the virtual environment.
+- [x] Started local Uvicorn against a temporary on-disk SQLite file, served a nested static probe, created a real schedule over HTTP with CSRF, restarted the process and verified the same meeting and host session. Concurrent start/cancel returned one success and one 409. The temporary service was stopped.
+- [x] Simulated production HTTPS requests and checked secure cookies, redirects and CSRF. The default production profile has two deployment warnings for HSTS subdomains and preload. With both optional flags enabled for a test domain, `check --deploy --fail-level WARNING` passed. Decide the actual HSTS policy with the hosting domain.
+- [ ] Phase 3 approval, frontend scaffold and real exported UI verification. No hosting, deployment or public push in Phase 2.
 
 ## One-day budget
 
@@ -34,20 +43,20 @@ The brief gives one day **from receipt**. Confirm the actual cutoff and time rem
 ### 1. Foundation
 
 - [ ] Establish the remaining time, GitHub publishing access, repository destination, hosting account, budget and persistent disk availability. Resolve any cost or access issue early. Keep the existing empty directory intact.
-- [ ] Create `frontend/` and `backend/`. Pin compatible dependencies, lock frontend packages and document configuration with sanitized examples. Use the existing virtual environment. Check timezone loading and the static export path.
-- [ ] Configure Django settings, DRF, SQLite, session cookies, CSRF, local CORS and health endpoint. Define frontend lint, type-check and build scripts. Verify ignored files and exclude private material from build contexts.
+- [x] Create `backend/` with pinned dependencies, example configuration, Django settings, DRF, SQLite, sessions, CSRF, local CORS and health endpoint.
+- [ ] Create `frontend/`, lock frontend packages and define lint, type-check and build scripts. Test static export paths and exclude private material from deployment builds.
 
 ### 2. Database and backend
 
-- [ ] Implement Meeting and ParticipantVisit, constraints, indexes and migrations. Apply on an empty SQLite database. Seed labeled, fictional schedules and history twice without duplicates.
-- [ ] Build session bootstrap and consistent error handling. Implement ID generation, real-origin invites, create, list, calendar range, preview, join, start, cancel, room, heartbeat, reconciliation, leave and end.
-- [ ] Enforce owner and membership checks, demo immutability, UTC conversion, field validation, terminal states and atomic writes. Keep a record of design tradeoffs for the README.
+- [x] Implement Meeting and ParticipantVisit, constraints, indexes and migrations. Apply on an empty SQLite database. Seed labeled, fictional schedules and history twice without duplicates.
+- [x] Build session bootstrap and consistent error handling. Implement ID generation, real-origin invites, create, list, calendar range, preview, join, edit, start, cancel, room, heartbeat, reconciliation, leave and end.
+- [x] Enforce owner and membership checks, demo immutability, UTC conversion, field validation, terminal states and atomic writes. Keep a record of design tradeoffs for the README.
 
 ### 3. Automated backend tests
 
-- [ ] Test ID collision retry, absolute invite origins, field limits, timezone conversion, invalid and ambiguous times, cross-midnight events, ordering, cancellation and isolation of private lists.
-- [ ] Use separate clients and identical names. Test missing CSRF, guest attempts to start/cancel/end, unknown or closed meetings, early join, repeated join, host departure and return, last departure, stale visits, all-participant end and rejoin history.
-- [ ] Test seed idempotence, migrations on a fresh database and competing transitions. Run `manage.py check`, `manage.py makemigrations --check --dry-run` and `manage.py test` via the virtual environment. Record actual results.
+- [x] Test ID collision retry, absolute invite origins, field limits, timezone conversion, invalid and ambiguous times, cross-midnight events, ordering, cancellation and isolation of private lists.
+- [x] Use separate clients and identical names. Test missing CSRF, guest attempts to start/cancel/end, unknown or closed meetings, early join, repeated join, host departure and return, last departure, stale visits, all-participant end and rejoin history.
+- [x] Test seed idempotence, migrations on a fresh database and competing transitions. Run `manage.py check`, `manage.py makemigrations --check --dry-run` and `manage.py test` via the virtual environment. Record actual results.
 
 ### 4–5. Workplace UI and integration
 

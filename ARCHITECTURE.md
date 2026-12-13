@@ -1,6 +1,6 @@
-# Proposed architecture
+# Workplace architecture
 
-This is a design for the [P0 requirements](PRD.md). No application code has been created in phase 1.
+Phase 2 implements the Django backend. Browser routes, media and sockets below remain planned. See [local setup and code walkthrough](backend/README.md), [requirements](PRD.md) and [checklist](TASKS.md).
 
 ## System shape
 
@@ -43,7 +43,7 @@ Django builds `invite_url` from validated `FRONTEND_ORIGIN` and the public ID at
 1. Initialize a Django database session on first use. Store a server-generated random visitor UUID in the session. A fictional default name is presentation only. Return a masked CSRF token for subsequent writes. Use an HttpOnly session cookie, SameSite=Lax and Secure in production.
 2. On creation, copy the visitor UUID from the session into the meeting's owner field. For each request derive `is_host` by comparing that field to the session. Keep visitor UUIDs, cookies and host authority out of invitations, public responses and logs.
 3. Require ownership for start, cancel and end. Require a current visit for room details, heartbeat, leave and socket access. Require both membership and ownership for in-room moderation. Derive the acting visit server-side. Never authorize by display name, submitted role, public ID or visibility of a button.
-4. Filter private lists to owned or attended meetings, plus explicitly labeled demo data. Public ID lookup returns only entry state and schedule timing. Limit requests to create, look up and join. An ID is enough for guest access to an active demo room. Do not use this app for confidential calls.
+4. Filter private lists to owned or attended meetings, plus explicitly labeled demo data. Public ID lookup returns only entry state and schedule timing. Limit requests to create, look up and join. An ID and name are enough for guest access to an active user-created meeting. Seeded samples cannot be joined. Do not use this app for confidential calls.
 
 Tabs sharing a session represent one visitor. A second profile or private browser provides a separate guest identity. Session expiry or clearing cookies loses ownership. Account recovery and host transfer are outside the baseline.
 
@@ -63,12 +63,15 @@ One meeting has zero or more participant visits. One visitor may own many meetin
 - Validate trimmed fields, lengths, ranges and timezones in serializers. The browser submits local wall time, an IANA zone and duration. Django resolves using `zoneinfo` and UTC round trips for both folds. Reject missing or ambiguous instants and past starts. Use `USE_TZ=True`, UTC storage and ISO 8601 responses. Use `Intl.DateTimeFormat` for viewer-local display. Include [tzdata for Windows](https://docs.python.org/3/library/zoneinfo.html#data-sources).
 - Use `seed_meetings` with stable unique seed keys, synthetic owner/visitor UUIDs and realistic relative dates. Refresh only those demo rows and their related visits in a transaction. Run twice to verify stable counts and IDs. Mark samples read-only throughout the API. Never reset real sessions or meetings.
 
+The tables are `meetings_meeting`, `meetings_participantvisit` and Django's `django_session` (session key, encoded session data, expiration). Django tracks schema versions in `django_migrations`. There is no login or separate account table. The `0001_initial` migration creates the two domain tables. `0002_native_sqlite_id_check` uses SQLite GLOB for the 11-digit check so standalone SQLite tools can run integrity checks without Django's REGEXP function. No invitation URL or redundant host flag is stored.
+
 ### State transitions
 
 | Current | Action and authority | Result |
 | --- | --- | --- |
 | None | New Meeting by creator | Active, start timestamp and host visit in one transaction |
 | None | Schedule by creator | Scheduled, no visits yet |
+| Scheduled | Owner edits | Scheduled with the original ID and current invite origin |
 | Scheduled | Owner starts | Active, same invite and a host visit |
 | Scheduled | Owner cancels | Cancelled with cancellation time |
 | Active | Join or rejoin | Open a visit or reuse the existing open visit |
@@ -76,32 +79,44 @@ One meeting has zero or more participant visits. One visitor may own many meetin
 | Active | Owner ends for everyone | Ended, close all open visits at the same server time |
 | Ended or cancelled | Any attempt to reopen | Reject. Preserve records. |
 
-Use short atomic writes, conditional updates with expected state and affected-row checks. With SQLite, start lifecycle write transactions in immediate mode to serialize competing join/end and start/cancel operations. Keep reads outside long transactions. Handle lock timeouts with a retryable response. Recheck eligibility inside each write. Publish events only after commit.
+Use short atomic writes. Django's [SQLite IMMEDIATE mode](https://docs.djangoproject.com/en/5.2/ref/databases/#transactions-behavior) acquires the write reservation before the service reads the current state. This serializes competing join/end and start/cancel operations. The lock timeout is five seconds. Keep reads outside long transactions. Handle lock timeouts with a retryable response. Recheck eligibility inside each write. Publish events only after commit.
 
-**Baseline synchronization.** Poll the room snapshot every 5 seconds while visible and immediately on focus. Send a heartbeat about every 30 seconds. Explicit Leave posts immediately. A failed request shows reconnecting. Treat visits without a heartbeat for 2 minutes as stale. Reconcile stale visits on the next room or dashboard refresh via a CSRF-protected POST and before join. Record expiry at last heartbeat plus grace, even if cleanup runs later. Keep GET read-only. This avoids a job service for the demo. A suspended tab may time out. Test with a controlled clock. Ended responses stop polling, media and any sockets.
+**Polling contract for the future UI.** Poll the room snapshot every 5 seconds while visible and immediately on focus. Send a heartbeat about every 30 seconds. Explicit Leave posts immediately. A failed request shows reconnecting. Treat visits without a heartbeat for 2 minutes as stale. Reconcile stale visits on the next room or dashboard refresh via a CSRF-protected POST and before join. Record expiry at last heartbeat plus grace, even if cleanup runs later. Keep GET read-only. This avoids a job service for the demo. A suspended tab may time out. Test with a controlled clock. Ended responses stop polling, media and any sockets.
 
 ## REST contract
 
-All paths below use the `/api/` prefix. `<id>` always means the public meeting ID. Use JSON, private responses with no shared caching, 201 for creation and 200 for successful reads and actions.
+All paths below use the `/api/` prefix and trailing slashes. Use JSON objects, `Content-Type: application/json`, `credentials: "include"` and the same hostname for both local ports. Call `GET session/` first, retain the cookies and send its `csrf_token` as `X-CSRFToken` on POST and PATCH. Do this once before parallel requests to avoid creating competing anonymous sessions. Do not send role, owner, visitor or participant IDs as input. The API rejects unexpected fields.
 
-| Method and path | Input and result |
-| --- | --- |
-| `GET session/` | Initialize session and return display default and masked CSRF token. |
-| `GET meetings/` | Return Upcoming, overdue, active and Recent for this visitor plus labeled samples. Deduplicate attended meetings by ID. |
-| `GET meetings/calendar/?from=…&to=…` | Validate UTC bounds and return visible scheduled events overlapping the half-open interval, including events starting before the range and ending inside it. |
-| `POST meetings/` | Accept instant or scheduled kind. Scheduled input includes title, description, local start, timezone and duration. Return ID, invite, status, times and host visit for instant creation. |
-| `GET meetings/<id>/` | Minimal join preview or unknown meeting. Return status for ended or cancelled invites. |
-| `POST meetings/<id>/start/` | Owner starts a schedule and receives room details. |
-| `POST meetings/<id>/cancel/` | Owner cancels a schedule. |
-| `POST meetings/<id>/join/` | Accept display name. Recheck active state, return caller visit, role and room details. |
-| `GET meetings/<id>/room/` | Return title, invite, current visit, permissions and open roster. Report terminal state to former participants without exposing a closed roster. |
-| `POST meetings/<id>/heartbeat/` | Renew an eligible visit, reconcile stale visits and return current state. |
-| `POST meetings/reconcile/` | On dashboard refresh, expire stale visits in the caller's owned or attended meetings only. |
-| `POST meetings/<id>/leave/` | Close caller's visit. Duplicate leave is harmless. |
-| `POST meetings/<id>/end/` | Owner ends an active meeting for all. Return terminal status. |
-| `GET health/` | Minimal readiness check for service and database, no configuration details. |
+### Inputs and outputs
 
-Use one error envelope such as `{"error":{"code":"not_started","message":"Waiting for the host.","fields":{}}}`. Map validation to 400, forbidden or CSRF to 403, unknown ID to 404, conflicting state to 409, ended/cancelled entry to 410, throttling to 429 and temporary database contention to 503. Keep machine codes stable and show actionable messages. Never echo tracebacks.
+- **Instant** uses `{"kind":"instant"}` with optional `title` and `description`. Default title is "Instant meeting". The initial host display name is fictional.
+- **Schedule** uses `{"kind":"scheduled","title":"Design review","description":"Walk through changes","local_start":"2031-04-08T14:30","time_zone":"Asia/Kolkata","duration_minutes":45}`. Supply a future date. Description is optional. Duration defaults to 30 whole minutes and accepts 1–1440. Title, description and display name limits are 120, 2000 and 80 characters. PATCH accepts a nonempty subset excluding `kind`. Supply `local_start` and `time_zone` together.
+- **Reference** uses `{"meeting":"<id or invite URL>"}`. Accept grouped digits or the configured origin plus `/join/?meeting=<id>`. Use a string to preserve leading zeros. **Name** uses `{"display_name":"Pat"}`.
+- **Preview** has `id` (public string), `status`, `scheduled_at` and `is_demo`. **Summary** adds `title`, `description`, `time_zone`, `duration_minutes`, `started_at`, `ended_at`, `cancelled_at`, `actual_seconds`, `is_host` and `invite_url`. Timestamps are ISO 8601 UTC strings. Inapplicable times and durations are null. Sample links are null.
+- **Detail** is `{"meeting": <summary>}`. **Room** adds `participants`, an array of `{id, display_name, joined_at, is_self, is_host}`. The participant ID identifies this attendance interval. Closed visits do not appear in the room.
+- A successful creation returns 201. Other successful operations return 200. The two list sections share one dashboard request. Participant retrieval uses the room snapshot.
+
+| Method and path | Body or query | Result and authorization |
+| --- | --- | --- |
+| `GET health/` | None | Database readiness, `{"status":"ok"}` |
+| `GET session/` | None | `{display_name, csrf_token}` and cookies |
+| `GET meetings/` | None | `{upcoming, overdue, active, recent}` arrays of summaries visible to the visitor, including samples. Future first by scheduled start, recent newest by end. |
+| `POST meetings/` | Instant or Schedule | Room for instant, Detail for scheduled. Creator owns it. |
+| `GET meetings/calendar/` | `from` and `to` as UTC timestamps ending in Z, up to 93 days apart | `{events: [summary]}` for overlapping visible schedules. Exclusive upper bound. |
+| `GET meetings/<id>/` | None | Public Preview, including terminal status. |
+| `POST meetings/resolve/` | Reference | Public Preview by pasted ID or link. |
+| `PATCH meetings/<id>/` | Schedule changes | Owner edits a schedule. Returns Detail. |
+| `POST meetings/<id>/start/` | `{}` | Owner starts scheduled meeting. Returns Room. |
+| `POST meetings/<id>/cancel/` | `{}` | Owner cancels schedule. Returns Detail. |
+| `POST meetings/<id>/join/` | Name | Join or resume active room by ID. Returns Room. |
+| `POST meetings/join/` | Reference and Name in one object | Same operation by ID or link. Returns Room. |
+| `GET meetings/<id>/room/` | None | Current member gets Room. Inactive meetings return a state error. |
+| `POST meetings/<id>/heartbeat/` | `{}` | Current member renews a live visit. Returns Preview. |
+| `POST meetings/reconcile/` | `{}` | Expires stale visits in owned or attended active meetings. Returns `{"status":"ok"}`. |
+| `POST meetings/<id>/leave/` | `{}` | Close the caller's visit. Duplicate leave is harmless. Returns Preview. |
+| `POST meetings/<id>/end/` | `{}` | Owner ends for all. Returns Preview. |
+
+An error looks like `{"error":{"code":"not_started","message":"Waiting for the host.","fields":{}}}`. Validation returns 400 with field details, forbidden or missing CSRF 403, unknown ID 404, wrong method 405, conflicting state 409, ended/cancelled entry 410, unsupported content type 415, throttling 429 and temporary write contention or exhausted ID retries 503. DRF limits anonymous API traffic to 180 requests per minute per client IP in process memory, excluding health. This is a demo limit. Verify forwarded client addresses and shared network usage during deployment.
 
 ## Optional real-time layer
 
@@ -110,16 +125,23 @@ Use one error envelope such as `{"error":{"code":"not_started","message":"Waitin
 - Ask for devices only after user action in a [secure browser context](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia#privacy_and_security). Stop tracks on exit. For a small room use one peer connection per remote visit. Relay targeted offers, answers and ICE candidates only to current peers in that room. Media flows outside Django. Screen sharing replaces the outgoing video track until stopped.
 - Test on different networks. STUN alone may fail behind restrictive networks. A [TURN relay](https://webrtc.org/getting-started/turn-server) may be required. Use short-lived credentials if provided. Never commit relay secrets. If connectivity fails, show the failure and retain roster, leave and end controls. Document tested limits.
 
-## Deployment proposal
+## Deployment preparation
 
-Build the frontend with Node, copy only the exported output into the Python runtime image and serve it with [WhiteNoise index files](https://whitenoise.readthedocs.io/en/stable/django.html#index-files) alongside Django on one ASGI service. Verify nested routes, static assets and direct invite refresh early. Keep SQLite outside public directories.
+Only local verification has been performed. Use one HTTPS origin, one ASGI worker and persistent storage. Build the Next.js frontend separately, copy only the exported output into the Python runtime and point `FRONTEND_DIST` to it. [WhiteNoise index files](https://whitenoise.readthedocs.io/en/stable/django.html#index-files) serve static routes including `/join/`. A temporary index probe verified nested routing. Verify the actual Next.js export and static assets in Phase 3. Keep the database, repository, environment and references outside this directory.
 
-| Setting | Development | Production |
+| Environment variable | Local default | Production requirement |
 | --- | --- | --- |
-| `FRONTEND_ORIGIN` | `http://localhost:3000` | Actual public HTTPS origin |
-| `NEXT_PUBLIC_API_BASE` | `http://localhost:8000/api/` | Relative `/api/` |
-| `NEXT_PUBLIC_WS_BASE` if enabled | `ws://localhost:8000/ws/` | Same host with `wss` |
-| `SQLITE_PATH` | `backend/db.sqlite3` resolved from repository root | Mounted directory, e.g. `/var/data/db.sqlite3` |
-| Django settings | Local secret, localhost hosts, exact frontend origin for CORS and CSRF, credentialed fetch | Stable secret from host, debug off, exact allowed hosts and trusted origins, secure cookies, no cross-origin API access required |
+| `DJANGO_ENV` | `development` | `production` |
+| `DJANGO_DEBUG` | Off, `1` enables local debugging | Always off |
+| `DJANGO_SECRET_KEY` | Random ignored `backend/.django-secret` | Stable, randomly generated secret of at least 50 characters in host secret storage |
+| `FRONTEND_ORIGIN` | `http://localhost:3000` | Exact public HTTPS origin without trailing slash. Sets allowed host, trusted origin and invitation links. |
+| `SQLITE_PATH` | `backend/db.sqlite3` | Absolute runtime path on a persistent mount such as `/var/data/db.sqlite3` |
+| `FRONTEND_DIST` | Unset for API only | Exported UI directory such as `/app/frontend/out` |
+| `HSTS_INCLUDE_SUBDOMAINS` and `HSTS_PRELOAD` | Off | Optional `1` flags after domain checks below |
+| `NEXT_PUBLIC_API_BASE` (future frontend) | `http://localhost:8000/api/` | Relative `/api/` |
+| `NEXT_PUBLIC_WS_BASE` (future sockets) | `ws://localhost:8000/ws/` | Same public host with `wss` |
 
-Use one instance with an attached writable volume. A candidate is [Render with a persistent disk](https://render.com/docs/disks). Confirm account access, cost, runtime versions and mount availability before committing to a platform. Alternative is a single HTTPS VM with durable local storage. Run migrations and initial seed at runtime after the mount is available. Fail startup if the production mount is missing. Back up SQLite before schema changes. Verify a newly created non-demo meeting survives restart and redeploy. Test proxy scheme handling, WebSocket upgrades if enabled and guest access using the actual public URL.
+1. Build with Python 3.13.2 and `pip install -r backend/requirements.txt`. Run migrations and optional initial seed **after** mounting the volume. Production startup requires an explicit absolute database path with an existing writable parent. Confirm the host actually attached persistent storage. A writable directory alone cannot prove durability. Back up SQLite before migration. Check a new user meeting survives restart and redeploy. [Render persistent disks](https://render.com/docs/disks) are one candidate. Verify costs, disk availability and account access first.
+2. From `backend/` run `python -m uvicorn config.asgi:application --host 0.0.0.0 --port <PORT> --workers 1 --proxy-headers --forwarded-allow-ips <trusted-proxy-IPs> --no-access-log`. Replace placeholders with the assigned port and the TLS proxy's exact addresses. Configure the proxy to strip untrusted forwarded headers and pass the original host and HTTPS scheme. Restrict backend ingress to the proxy. Review [Uvicorn settings](https://www.uvicorn.org/settings/). Check `/api/health/` over HTTPS.
+3. Production enforces HTTPS redirects, Secure cookies, same-origin API access and one-hour HSTS. Local CORS allows credentials from the exact development frontend. Django's deployment check warns about subdomains and preload by default. Enable subdomains only after confirming HTTPS everywhere. The optional preload flag also requires subdomains and increases HSTS to a year. Review [Django HSTS guidance](https://docs.djangoproject.com/en/5.2/ref/middleware/#http-strict-transport-security) before opting in. No domain has been enrolled.
+4. For later sockets, add Channels and a WebSocket transport for Uvicorn, route `/ws/` separately in ASGI, enable proxy upgrades, set idle timeouts and validate session membership and exact origin. The current ASGI service handles HTTP only. No public host, WebSocket server, TURN service or deployment has been configured.
